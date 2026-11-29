@@ -9,6 +9,14 @@ market:
   candidates: [SOLUSDT, XRPUSDT, BTCUSDT]
   comparison_symbol: BTCUSDT      # small-tick comparison, 2-3 days only
   min_tick_over_price_bp: 0.3     # prefer contracts where one tick >= 0.3 bp of price
+  tick_size:                      # measured in notebooks/00_raw_data_tour.ipynb (2026-07-01)
+    SOLUSDT: 0.01
+    XRPUSDT: 0.0001
+    BTCUSDT: 0.1
+
+book:
+  top_n: 25                       # levels per side compared against book_snapshot_25
+  reset_skip_s: 30                # later stages ignore this many seconds after each snapshot reset
 
 data:
   raw_dir: data/raw

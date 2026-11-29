@@ -42,6 +42,12 @@ def test_weekend_list_matches_the_calendar(cfg):
     assert weekend == {d for d in all_days if d.weekday() >= 5}
 
 
+def test_every_candidate_has_a_tick_size(cfg):
+    ticks = cfg["market"]["tick_size"]
+    for sym in cfg["market"]["candidates"]:
+        assert ticks[sym] > 0
+
+
 def test_overlapping_split_is_rejected(cfg):
     bad = copy.deepcopy(cfg)
     bad["days"]["test"].append(bad["days"]["research"][-1])
