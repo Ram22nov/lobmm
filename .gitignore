@@ -1,4 +1,6 @@
 # Data (raw CSV.gz and Parquet) never goes in git
+#DuckDB scratch files (spilled when a query exceeds memory)
+.tmp/
 data/raw/
 data/parquet/
 data/interim/
