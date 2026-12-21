@@ -2,6 +2,8 @@
 
 uv run lobmm show-config
 uv run lobmm download --day 2026-07-01 --symbols SOLUSDT XRPUSDT BTCUSDT
+uv run lobmm convert --day 2026-07-01
+uv run lobmm replay --day 2026-07-01 --symbol SOLUSDT
 """
 
 from __future__ import annotations
@@ -68,6 +70,50 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     return 0
 
 
+def _utc_time(us: int) -> str:
+    """Microseconds since 1970 -> 'HH:MM:SS.mmm' (UTC)."""
+    t = dt.datetime.fromtimestamp(us / 1e6, tz=dt.UTC)
+    return t.strftime("%H:%M:%S.") + f"{t.microsecond // 1000:03d}"
+
+
+def _cmd_replay(args: argparse.Namespace) -> int:
+    from lobmm.book.replay import replay_day
+    from lobmm.config import REPO_ROOT, get_test_days
+
+    cfg = load_config(args.config)
+    day = args.day or cfg["days"]["dev_day"]
+    symbol = args.symbol or cfg["market"]["symbol"]
+    if dt.date.fromisoformat(day) in get_test_days(cfg) and not args.allow_test_day:
+        print(f"{day} is a locked test day: not opened (use --allow-test-day for the final run)")
+        return 1
+    tick_sizes = cfg["market"]["tick_size"]
+    if symbol not in tick_sizes:
+        print(f"no tick size for {symbol} in configs/base.yaml (market.tick_size)")
+        return 1
+    tick = tick_sizes[symbol]
+
+    print(f"replaying {symbol} {day} (tick {tick}) ...")
+    res = replay_day(REPO_ROOT / cfg["data"]["parquet_dir"], symbol, day, tick)
+
+    book = res.book
+    bid = f"{book.best_bid * tick:.10g}" if book.best_bid is not None else "none"
+    ask = f"{book.best_ask * tick:.10g}" if book.best_ask is not None else "none"
+    rate = res.rows / res.seconds / 1e6 if res.seconds else 0.0
+    print(f"rows               {res.rows:>14,}")
+    per_msg = res.rows / max(res.messages, 1)
+    print(f"messages           {res.messages:>14,}   ({per_msg:.1f} rows each)")
+    print(f"resets             {res.resets:>14,}   at {', '.join(map(_utc_time, res.reset_times))}")
+    print(f"crossed messages   {res.crossed_messages:>14,}")
+    for ts, seq, b, a in res.crossed_examples[:10]:
+        print(f"    {_utc_time(ts)}  seq {seq:,}  bid {b * tick:.10g}  ask {a * tick:.10g}")
+    if res.flag_flips_within_timestamp:
+        print(f"snapshot flag flips inside one timestamp: {res.flag_flips_within_timestamp}")
+    levels = f"{len(book.bids):,} bid and {len(book.asks):,} ask levels"
+    print(f"final best bid/ask {bid} / {ask}   ({levels})")
+    print(f"run time           {res.seconds:>14.1f} s   ({rate:.2f}M rows/s)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lobmm", description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="path to a YAML config")
@@ -89,6 +135,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--overwrite", action="store_true", help="redo files that already exist")
     p.add_argument("--verify", action="store_true", help="recount CSV rows (slow, thorough)")
     p.set_defaults(func=_cmd_convert)
+
+    p = sub.add_parser("replay", help="rebuild the order book for one day and report on it")
+    p.add_argument("--day", help="YYYY-MM-DD (default: days.dev_day in the config)")
+    p.add_argument("--symbol", help="default: market.symbol in the config")
+    p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
+    p.set_defaults(func=_cmd_replay)
 
     return parser
 
