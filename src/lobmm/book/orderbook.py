@@ -4,8 +4,11 @@ Design (see notebooks/book_design.md):
 - Prices are stored as integer ticks: 73.64 with tick 0.01 -> 7364. Integers are exact;
   floats are not (73.65 - 73.64 = 0.010000000000005).
 - Each side is a dict: tick -> size (in coins). A level with size 0 is never stored.
-- The best bid and best ask are tracked as you go, so reading them is instant. A full scan
-  of one side happens only when its best level is removed.
+- Next to each dict, a sorted list of that side's ticks (ascending). It changes only when a
+  level appears or disappears (a size change leaves it alone), using binary search.
+  Best bid = last bid tick, best ask = first ask tick, top(n) = a slice: all instant.
+  (First version rescanned the dict when the best level was removed, and top(25) sorted
+  ~1,700 levels: 0.7 ms per call, too slow to check 2.5M answer-key rows a day.)
 - One rule for every row, snapshot or not: amount == 0 removes the level if it exists
   (and does nothing if it does not); amount > 0 sets the level to exactly that size.
 - Clearing the book at snapshot starts, grouping rows into messages and deciding what to do
@@ -13,6 +16,8 @@ Design (see notebooks/book_design.md):
 """
 
 from __future__ import annotations
+
+from bisect import bisect_left, insort
 
 BID = "bid"
 ASK = "ask"
@@ -43,6 +48,8 @@ class OrderBook:
         self.asks: dict[int, float] = {}
         self.best_bid: int | None = None
         self.best_ask: int | None = None
+        self._bid_ticks: list[int] = []  # sorted ascending; best bid is the last one
+        self._ask_ticks: list[int] = []  # sorted ascending; best ask is the first one
 
     def clear(self) -> None:
         """Empty both sides (the replay code calls this when a new snapshot block starts).
@@ -52,6 +59,8 @@ class OrderBook:
         """
         self.bids.clear()
         self.asks.clear()
+        self._bid_ticks.clear()
+        self._ask_ticks.clear()
         self.best_bid = None
         self.best_ask = None
 
@@ -71,32 +80,41 @@ class OrderBook:
             raise ValueError(f"unknown side {side!r}; expected 'bid' or 'ask'")
 
     def _apply_bid(self, tick: int, amount: float) -> None:
+        bids = self.bids
         if amount > 0:
-            # a1. add or overwrite the level
-            self.bids[tick] = amount
-            # a2. a higher bid is better; on an empty side any bid is the best
-            if self.best_bid is None or tick > self.best_bid:
-                self.best_bid = tick
+            # a1. a new price also goes into the sorted list (a size change does not)
+            if tick not in bids:
+                insort(self._bid_ticks, tick)
+                # a2. a higher bid is better; on an empty side any bid is the best
+                if self.best_bid is None or tick > self.best_bid:
+                    self.best_bid = tick
+            bids[tick] = amount
             return
         # b1. remove the level if it is there; if it is not, there is nothing to do
-        if self.bids.pop(tick, None) is None:
+        if bids.pop(tick, None) is None:
             return
-        # b2. removing a non-best level never changes the best;
-        #     removing the best means the next-highest remaining bid takes over
+        ticks = self._bid_ticks
+        del ticks[bisect_left(ticks, tick)]
+        # b2. if the best was removed, the next-highest bid is now the last in the list
         if tick == self.best_bid:
-            self.best_bid = max(self.bids) if self.bids else None
+            self.best_bid = ticks[-1] if ticks else None
 
     def _apply_ask(self, tick: int, amount: float) -> None:
         # Same as the bid side, mirrored: for asks the LOWEST price is the best.
+        asks = self.asks
         if amount > 0:
-            self.asks[tick] = amount
-            if self.best_ask is None or tick < self.best_ask:
-                self.best_ask = tick
+            if tick not in asks:
+                insort(self._ask_ticks, tick)
+                if self.best_ask is None or tick < self.best_ask:
+                    self.best_ask = tick
+            asks[tick] = amount
             return
-        if self.asks.pop(tick, None) is None:
+        if asks.pop(tick, None) is None:
             return
+        ticks = self._ask_ticks
+        del ticks[bisect_left(ticks, tick)]
         if tick == self.best_ask:
-            self.best_ask = min(self.asks) if self.asks else None
+            self.best_ask = ticks[0] if ticks else None
 
     def is_crossed(self) -> bool:
         """True if both sides exist and best_bid >= best_ask (crossed or locked).
@@ -116,6 +134,7 @@ class OrderBook:
             asks: lowest tick first    e.g. [(7365, 1944.52), (7366, 2080.51), ...]
         Each list has at most n entries (fewer if that side has fewer levels).
         """
-        bids = sorted(self.bids.items(), reverse=True)[:n]
-        asks = sorted(self.asks.items())[:n]
-        return bids, asks
+        bids, asks = self.bids, self.asks
+        top_bids = [(t, bids[t]) for t in reversed(self._bid_ticks[-n:])] if n > 0 else []
+        top_asks = [(t, asks[t]) for t in self._ask_ticks[:n]]
+        return top_bids, top_asks

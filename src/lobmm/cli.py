@@ -4,6 +4,7 @@ uv run lobmm show-config
 uv run lobmm download --day 2026-07-01 --symbols SOLUSDT XRPUSDT BTCUSDT
 uv run lobmm convert --day 2026-07-01
 uv run lobmm replay --day 2026-07-01 --symbol SOLUSDT
+uv run lobmm validate --all-days --symbols SOLUSDT XRPUSDT
 """
 
 from __future__ import annotations
@@ -114,6 +115,77 @@ def _cmd_replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_validate(args: argparse.Namespace) -> int:
+    from lobmm.book.validate import validate_day
+    from lobmm.config import REPO_ROOT, get_research_days, get_test_days
+
+    cfg = load_config(args.config)
+    test_days = {d.isoformat() for d in get_test_days(cfg)}
+    if args.all_days:
+        days = [d.isoformat() for d in get_research_days(cfg)]
+    else:
+        days = [args.day or str(cfg["days"]["dev_day"])]
+    locked = [d for d in days if d in test_days]
+    if locked and not args.allow_test_day:
+        print(f"{', '.join(locked)}: locked test day(s), not opened (final run: --allow-test-day)")
+        return 1
+    symbols = args.symbols or [cfg["market"]["symbol"]]
+    missing = [s for s in symbols if s not in cfg["market"]["tick_size"]]
+    if missing:
+        print(f"no tick size for {', '.join(missing)} in configs/base.yaml (market.tick_size)")
+        return 1
+
+    parquet_dir = REPO_ROOT / cfg["data"]["parquet_dir"]
+    levels = cfg["book"]["top_n"]
+    skip_s = cfg["book"]["reset_skip_s"]
+    print(
+        f"{'day':10}  {'symbol':8} {'rows':>12} {'messages':>10} {'resets':>6} {'crossed':>7} "
+        f"{'answer rows':>11} {'compared':>10} {'mismatch':>8} {'match %':>9} "
+        f"{'same-t':>7} {'unmatched':>9} {'near reset':>10} {'secs':>6}",
+        flush=True,
+    )
+    totals = dict(rows=0, messages=0, answers=0, compared=0, mismatches=0, crossed=0)
+    with_examples = []
+    for symbol in symbols:
+        tick = cfg["market"]["tick_size"][symbol]
+        for day in days:
+            rep, val = validate_day(parquet_dir, symbol, day, tick, levels, skip_s)
+            rate = 100 * (val.compared - val.mismatches) / val.compared if val.compared else 0.0
+            print(
+                f"{day:10}  {symbol:8} {rep.rows:>12,} {rep.messages:>10,} {rep.resets:>6} "
+                f"{rep.crossed_messages:>7,} {val.answer_rows:>11,} {val.compared:>10,} "
+                f"{val.mismatches:>8,} {rate:>8.4f}% {val.skipped_same_time:>7,} "
+                f"{val.unmatched_answers:>9,} {val.mismatches_near_reset:>10,} "
+                f"{rep.seconds:>6.0f}",
+                flush=True,
+            )
+            totals["rows"] += rep.rows
+            totals["messages"] += rep.messages
+            totals["answers"] += val.answer_rows
+            totals["compared"] += val.compared
+            totals["mismatches"] += val.mismatches
+            totals["crossed"] += rep.crossed_messages
+            if val.examples:
+                with_examples.append((symbol, day, tick, val))
+
+    if len(days) * len(symbols) > 1:
+        print(
+            f"\nall: {totals['rows']:,} rows, {totals['messages']:,} messages, "
+            f"{totals['answers']:,} answer rows, {totals['compared']:,} messages compared, "
+            f"{totals['mismatches']:,} mismatches, {totals['crossed']:,} crossed"
+        )
+    for symbol, day, tick, val in with_examples:
+        print(f"\nfirst mismatches, {symbol} {day}:")
+        for m in val.examples[:5]:
+            ours = f"{m.ours[0] * tick:.10g} x {m.ours[1]}" if m.ours else "missing"
+            theirs = f"{m.theirs[0] * tick:.10g} x {m.theirs[1]}"
+            print(
+                f"  {_utc_time(m.local_timestamp)} ({m.kind}, answer seq {m.answer_seq:,}) "
+                f"{m.side} level {m.level}: ours {ours}, answer key {theirs}"
+            )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lobmm", description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="path to a YAML config")
@@ -141,6 +213,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--symbol", help="default: market.symbol in the config")
     p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
     p.set_defaults(func=_cmd_replay)
+
+    p = sub.add_parser("validate", help="rebuild the book and check it against book_snapshot_25")
+    p.add_argument("--day", help="YYYY-MM-DD (default: days.dev_day in the config)")
+    p.add_argument("--all-days", action="store_true", help="every research day")
+    p.add_argument("--symbols", nargs="+", help="default: market.symbol in the config")
+    p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
+    p.set_defaults(func=_cmd_validate)
 
     return parser
 

@@ -226,3 +226,28 @@ def test_best_prices_match_brute_force(seed):
         assert book.asks == ref[ASK]
         assert book.best_bid == (max(ref[BID]) if ref[BID] else None)
         assert book.best_ask == (min(ref[ASK]) if ref[ASK] else None)
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_top_n_matches_brute_force(seed):
+    """top(n) must equal sorting the dicts by hand, for any n, after any updates."""
+    rng = random.Random(1000 + seed)
+    book = OrderBook()
+    ref = {BID: {}, ASK: {}}
+    for step in range(400):
+        if step == 200:  # a reset in the middle, like a snapshot start
+            book.clear()
+            ref = {BID: {}, ASK: {}}
+        side = rng.choice([BID, ASK])
+        tick = rng.randint(7300, 7400)
+        amount = rng.choice([0.0, 0.0, 1.0, 2.5, 100.0])
+        book.apply(side, tick, amount)
+        if amount == 0:
+            ref[side].pop(tick, None)
+        else:
+            ref[side][tick] = amount
+        n = rng.choice([0, 1, 3, 25, 200])
+        assert book.top(n) == (
+            sorted(ref[BID].items(), reverse=True)[:n],
+            sorted(ref[ASK].items())[:n],
+        )

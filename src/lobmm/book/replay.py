@@ -22,7 +22,7 @@ and every price sits on the tick grid (catches a wrong tick size in the config).
 from __future__ import annotations
 
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -150,9 +150,17 @@ class ReplayResult:
 
 
 def replay_rows(
-    rows: Iterable[Row], book: OrderBook | None = None, max_examples: int = 1000
+    rows: Iterable[Row],
+    book: OrderBook | None = None,
+    max_examples: int = 1000,
+    on_message_end: Callable[[ReplayResult, int, int], None] | None = None,
 ) -> ReplayResult:
-    """Apply every row to the book in order; check for a crossed book after each message."""
+    """Apply every row to the book in order; check for a crossed book after each message.
+
+    on_message_end(result, local_timestamp, last_seq), if given, is called once per message,
+    after the crossed check and before any reset clears the book (the answer-key check
+    uses it).
+    """
     res = ReplayResult(book=book if book is not None else OrderBook())
     book = res.book
     apply, is_crossed = book.apply, book.is_crossed
@@ -163,6 +171,8 @@ def replay_rows(
             res.crossed_messages += 1
             if len(res.crossed_examples) < max_examples:
                 res.crossed_examples.append((ts, last_seq, book.best_bid, book.best_ask))
+        if on_message_end is not None:
+            on_message_end(res, ts, last_seq)
 
     start = time.perf_counter()
     n = 0  # rows applied so far = seq of the next row
