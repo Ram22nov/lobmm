@@ -22,7 +22,7 @@ COLS = {
 
 def _rows(**changes):
     cols = {**COLS, **changes}
-    return list(rows_from_arrays(**cols, tick_size=0.01))
+    return list(rows_from_arrays(**cols, price_unit=0.01))
 
 
 def test_path_layout(tmp_path):
@@ -50,12 +50,12 @@ def test_ticks_round_instead_of_truncating():
 
 def test_empty_batch_gives_no_rows():
     empty = {k: v[:0] for k, v in COLS.items()}
-    assert list(rows_from_arrays(**empty, tick_size=0.01)) == []
+    assert list(rows_from_arrays(**empty, price_unit=0.01)) == []
 
 
 def test_first_seq_is_checked():
     with pytest.raises(ValueError, match="seq order"):
-        list(rows_from_arrays(**COLS, tick_size=0.01, first_seq=5))
+        list(rows_from_arrays(**COLS, price_unit=0.01, first_seq=5))
 
 
 @pytest.mark.parametrize("bad_seq", [[0, 2, 3], [0, 1, 1], [1, 0, 2]])
@@ -75,9 +75,9 @@ def test_negative_or_missing_amount_raises(bad):
         _rows(amount=np.array([1.0, bad, 0.0]))
 
 
-def test_wrong_tick_size_raises():
-    with pytest.raises(ValueError, match="not a multiple of tick size"):
-        list(rows_from_arrays(**COLS, tick_size=0.1))
+def test_wrong_price_unit_raises():
+    with pytest.raises(ValueError, match="not a multiple of the price unit"):
+        list(rows_from_arrays(**COLS, price_unit=0.1))
 
 
 def test_missing_file_says_what_to_run(tmp_path):
@@ -247,15 +247,16 @@ def test_cli_refuses_a_locked_test_day(capsys):
 def test_cli_prints_the_report(monkeypatch, capsys):
     seen = {}
 
-    def fake_rows(path, tick_size):
-        seen["path"], seen["tick"] = path, tick_size
-        return iter([(1782864000000000 + ts, *rest) for ts, *rest in DAY])
+    def fake_rows(path, price_unit):
+        seen["path"], seen["unit"] = path, price_unit
+        # DAY is in 0.01 steps; SOL's book stores 0.001s, so 7364 -> 73640
+        return iter([(1782864000000000 + ts, s, side, t * 10, a) for ts, s, side, t, a in DAY])
 
     monkeypatch.setattr(replay_module, "iter_book_rows", fake_rows)
     assert main(["replay", "--day", "2026-07-01", "--symbol", "SOLUSDT"]) == 0
     text = capsys.readouterr().out
 
-    assert seen["tick"] == 0.01
+    assert seen["unit"] == 0.001
     assert seen["path"].parts[-3:] == ("incremental_book_L2", "SOLUSDT", "2026-07-01.parquet")
     report = {line.split()[0]: line.split()[1] for line in text.splitlines()[1:] if line.strip()}
     assert report["rows"] == "7" and report["messages"] == "3" and report["resets"] == "1"

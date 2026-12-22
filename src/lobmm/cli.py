@@ -79,7 +79,7 @@ def _utc_time(us: int) -> str:
 
 def _cmd_replay(args: argparse.Namespace) -> int:
     from lobmm.book.replay import replay_day
-    from lobmm.config import REPO_ROOT, get_test_days
+    from lobmm.config import REPO_ROOT, ConfigError, get_price_unit, get_test_days, units_per_tick
 
     cfg = load_config(args.config)
     day = args.day or cfg["days"]["dev_day"]
@@ -87,18 +87,18 @@ def _cmd_replay(args: argparse.Namespace) -> int:
     if dt.date.fromisoformat(day) in get_test_days(cfg) and not args.allow_test_day:
         print(f"{day} is a locked test day: not opened (use --allow-test-day for the final run)")
         return 1
-    tick_sizes = cfg["market"]["tick_size"]
-    if symbol not in tick_sizes:
-        print(f"no tick size for {symbol} in configs/base.yaml (market.tick_size)")
+    try:
+        unit, per_tick = get_price_unit(cfg, symbol), units_per_tick(cfg, symbol)
+    except ConfigError as e:
+        print(e)
         return 1
-    tick = tick_sizes[symbol]
 
-    print(f"replaying {symbol} {day} (tick {tick}) ...")
-    res = replay_day(REPO_ROOT / cfg["data"]["parquet_dir"], symbol, day, tick)
+    print(f"replaying {symbol} {day} (price unit {unit}, {per_tick} per tick) ...")
+    res = replay_day(REPO_ROOT / cfg["data"]["parquet_dir"], symbol, day, unit)
 
     book = res.book
-    bid = f"{book.best_bid * tick:.10g}" if book.best_bid is not None else "none"
-    ask = f"{book.best_ask * tick:.10g}" if book.best_ask is not None else "none"
+    bid = f"{book.best_bid * unit:.10g}" if book.best_bid is not None else "none"
+    ask = f"{book.best_ask * unit:.10g}" if book.best_ask is not None else "none"
     rate = res.rows / res.seconds / 1e6 if res.seconds else 0.0
     print(f"rows               {res.rows:>14,}")
     per_msg = res.rows / max(res.messages, 1)
@@ -106,7 +106,7 @@ def _cmd_replay(args: argparse.Namespace) -> int:
     print(f"resets             {res.resets:>14,}   at {', '.join(map(_utc_time, res.reset_times))}")
     print(f"crossed messages   {res.crossed_messages:>14,}")
     for ts, seq, b, a in res.crossed_examples[:10]:
-        print(f"    {_utc_time(ts)}  seq {seq:,}  bid {b * tick:.10g}  ask {a * tick:.10g}")
+        print(f"    {_utc_time(ts)}  seq {seq:,}  bid {b * unit:.10g}  ask {a * unit:.10g}")
     if res.flag_flips_within_timestamp:
         print(f"snapshot flag flips inside one timestamp: {res.flag_flips_within_timestamp}")
     levels = f"{len(book.bids):,} bid and {len(book.asks):,} ask levels"
@@ -117,7 +117,13 @@ def _cmd_replay(args: argparse.Namespace) -> int:
 
 def _cmd_validate(args: argparse.Namespace) -> int:
     from lobmm.book.validate import validate_day
-    from lobmm.config import REPO_ROOT, get_research_days, get_test_days
+    from lobmm.config import (
+        REPO_ROOT,
+        ConfigError,
+        get_price_unit,
+        get_research_days,
+        get_test_days,
+    )
 
     cfg = load_config(args.config)
     test_days = {d.isoformat() for d in get_test_days(cfg)}
@@ -130,9 +136,10 @@ def _cmd_validate(args: argparse.Namespace) -> int:
         print(f"{', '.join(locked)}: locked test day(s), not opened (final run: --allow-test-day)")
         return 1
     symbols = args.symbols or [cfg["market"]["symbol"]]
-    missing = [s for s in symbols if s not in cfg["market"]["tick_size"]]
-    if missing:
-        print(f"no tick size for {', '.join(missing)} in configs/base.yaml (market.tick_size)")
+    try:
+        units = {s: get_price_unit(cfg, s) for s in symbols}
+    except ConfigError as e:
+        print(e)
         return 1
 
     parquet_dir = REPO_ROOT / cfg["data"]["parquet_dir"]
@@ -147,9 +154,9 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     totals = dict(rows=0, messages=0, answers=0, compared=0, mismatches=0, crossed=0)
     with_examples = []
     for symbol in symbols:
-        tick = cfg["market"]["tick_size"][symbol]
+        unit = units[symbol]  # book prices are whole numbers of price units
         for day in days:
-            rep, val = validate_day(parquet_dir, symbol, day, tick, levels, skip_s)
+            rep, val = validate_day(parquet_dir, symbol, day, unit, levels, skip_s)
             rate = 100 * (val.compared - val.mismatches) / val.compared if val.compared else 0.0
             print(
                 f"{day:10}  {symbol:8} {rep.rows:>12,} {rep.messages:>10,} {rep.resets:>6} "
@@ -166,7 +173,7 @@ def _cmd_validate(args: argparse.Namespace) -> int:
             totals["mismatches"] += val.mismatches
             totals["crossed"] += rep.crossed_messages
             if val.examples:
-                with_examples.append((symbol, day, tick, val))
+                with_examples.append((symbol, day, unit, val))
 
     if len(days) * len(symbols) > 1:
         print(
@@ -174,11 +181,11 @@ def _cmd_validate(args: argparse.Namespace) -> int:
             f"{totals['answers']:,} answer rows, {totals['compared']:,} messages compared, "
             f"{totals['mismatches']:,} mismatches, {totals['crossed']:,} crossed"
         )
-    for symbol, day, tick, val in with_examples:
+    for symbol, day, unit, val in with_examples:
         print(f"\nfirst mismatches, {symbol} {day}:")
         for m in val.examples[:5]:
-            ours = f"{m.ours[0] * tick:.10g} x {m.ours[1]}" if m.ours else "missing"
-            theirs = f"{m.theirs[0] * tick:.10g} x {m.theirs[1]}"
+            ours = f"{m.ours[0] * unit:.10g} x {m.ours[1]}" if m.ours else "missing"
+            theirs = f"{m.theirs[0] * unit:.10g} x {m.theirs[1]}"
             print(
                 f"  {_utc_time(m.local_timestamp)} ({m.kind}, answer seq {m.answer_seq:,}) "
                 f"{m.side} level {m.level}: ours {ours}, answer key {theirs}"

@@ -73,3 +73,22 @@ def test_run_config_is_saved_next_to_results(cfg, tmp_path):
     path = save_run_config(cfg, tmp_path / "run_001")
     with open(path, encoding="utf-8") as f:
         assert yaml.safe_load(f) == cfg
+
+
+def test_price_unit_divides_the_tick(cfg):
+    from lobmm.config import get_price_unit, get_tick_size, units_per_tick
+
+    assert get_price_unit(cfg, "SOLUSDT") == 0.001 and units_per_tick(cfg, "SOLUSDT") == 10
+    assert get_price_unit(cfg, "XRPUSDT") == get_tick_size(cfg, "XRPUSDT")  # default: the tick
+    assert units_per_tick(cfg, "XRPUSDT") == 1
+
+
+def test_a_price_unit_that_does_not_divide_the_tick_is_rejected(cfg):
+    import copy
+
+    from lobmm.config import ConfigError, validate_config
+
+    bad = copy.deepcopy(cfg)
+    bad["market"]["price_unit"] = {"SOLUSDT": 0.003}
+    with pytest.raises(ConfigError, match="divide"):
+        validate_config(bad)

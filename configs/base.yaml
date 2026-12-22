@@ -9,10 +9,13 @@ market:
   candidates: [SOLUSDT, XRPUSDT, BTCUSDT]
   comparison_symbol: BTCUSDT      # small-tick comparison, 2-3 days only
   min_tick_over_price_bp: 0.3     # prefer contracts where one tick >= 0.3 bp of price
-  tick_size:                      # measured in notebooks/00_raw_data_tour.ipynb (2026-07-01)
-    SOLUSDT: 0.01
-    XRPUSDT: 0.0001
+  tick_size:                      # exchange tick; measured in notebooks/00_raw_data_tour.ipynb
+    SOLUSDT: 0.01                 # every research day: >= 99.999% of book prices on this grid
+    XRPUSDT: 0.0001               # every research day: 100% on this grid
     BTCUSDT: 0.1
+  price_unit:                     # integer unit the book stores prices in (default: the tick).
+    SOLUSDT: 0.001                # a few hundred rows a day sit at 3-decimal prices (likely old
+                                  # orders from before a tick change), so store in 0.001s
 
 book:
   top_n: 25                       # levels per side compared against book_snapshot_25

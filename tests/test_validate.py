@@ -22,7 +22,7 @@ def upd(ts, side, tick, amount):
     return (ts, False, side, tick, amount)
 
 
-def answers(rows, tick_size=1.0):
+def answers(rows, price_unit=1.0):
     """rows: [(t, [(bid tick, size), ...], [(ask tick, size), ...]), ...]"""
     bid_px = np.array([[p for p, _ in r[1]] for r in rows], dtype=float)
     bid_sz = np.array([[s for _, s in r[1]] for r in rows], dtype=float)
@@ -30,7 +30,7 @@ def answers(rows, tick_size=1.0):
     ask_sz = np.array([[s for _, s in r[2]] for r in rows], dtype=float)
     seq = np.arange(len(rows))
     ts = np.array([r[0] for r in rows])
-    return list(answers_from_arrays(seq, ts, bid_px, bid_sz, ask_px, ask_sz, tick_size))
+    return list(answers_from_arrays(seq, ts, bid_px, bid_sz, ask_px, ask_sz, price_unit))
 
 
 def check(updates, answer_rows, reset_skip_us=30_000_000):

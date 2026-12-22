@@ -13,6 +13,8 @@ Replay (replay_rows), from the design note (notebooks/book_design.md, Q3-Q6):
 
 Loading: rows come out in seq order as plain Python values
     (local_timestamp, is_snapshot, side, tick, amount)
+where `tick` is the price as a whole number of price units (market.price_unit in the
+config: the exchange tick, or finer for contracts with a few off-tick levels, like SOL).
 read from Parquet in batches, so a full day (~28M rows for SOLUSDT) is never held in
 memory as Python objects all at once. Each batch is checked before any row is used:
 seq has no gaps and never goes backwards, side is "bid" or "ask", amounts are >= 0,
@@ -35,8 +37,8 @@ Row = tuple[int, bool, str, int, float]
 
 LOAD_COLUMNS = ["seq", "local_timestamp", "is_snapshot", "side", "price", "amount"]
 
-# A price is "on the grid" if price / tick is within this of a whole number.
-# Float error is ~1e-12 here; a wrong tick size gives errors up to 0.5.
+# A price is "on the grid" if price / price_unit is within this of a whole number.
+# Float error is ~1e-12 here; a wrong unit gives errors up to 0.5.
 _GRID_TOLERANCE = 1e-6
 
 
@@ -52,7 +54,7 @@ def rows_from_arrays(
     side: np.ndarray,
     price: np.ndarray,
     amount: np.ndarray,
-    tick_size: float,
+    price_unit: float,
     first_seq: int = 0,
 ) -> Iterator[Row]:
     """Check one batch of columns and turn it into rows of plain Python values.
@@ -80,14 +82,14 @@ def rows_from_arrays(
         i = int(np.argmax(bad_amount))
         raise ValueError(f"bad amount {amount[i]} at seq {seq[i]}")
 
-    ticks_float = price / tick_size
+    ticks_float = price / price_unit
     ticks = np.rint(ticks_float)  # same rounding as price_to_tick
     off_grid = np.abs(ticks_float - ticks) > _GRID_TOLERANCE
     if off_grid.any():
         i = int(np.argmax(off_grid))
         raise ValueError(
-            f"price {price[i]} at seq {seq[i]} is not a multiple of tick size {tick_size}: "
-            "is market.tick_size right in configs/base.yaml?"
+            f"price {price[i]} at seq {seq[i]} is not a multiple of the price unit {price_unit}: "
+            "check market.tick_size / market.price_unit in configs/base.yaml"
         )
 
     sides = [BID if b else ASK for b in is_bid.tolist()]  # two shared str objects
@@ -102,7 +104,7 @@ def rows_from_arrays(
 
 
 def iter_book_rows(
-    path: str | Path, tick_size: float, batch_rows: int = 1_000_000
+    path: str | Path, price_unit: float, batch_rows: int = 1_000_000
 ) -> Iterator[Row]:
     """Yield every row of one incremental_book_L2 Parquet file, in seq order.
 
@@ -124,7 +126,7 @@ def iter_book_rows(
             if col.null_count:
                 raise ValueError(f"{path}: column {name!r} has {col.null_count} missing values")
             cols[name] = col.to_numpy(zero_copy_only=False)
-        yield from rows_from_arrays(**cols, tick_size=tick_size, first_seq=next_seq)
+        yield from rows_from_arrays(**cols, price_unit=price_unit, first_seq=next_seq)
         next_seq += batch.num_rows
 
 
@@ -207,7 +209,7 @@ def replay_rows(
     return res
 
 
-def replay_day(parquet_dir: str | Path, symbol: str, day: str, tick_size: float) -> ReplayResult:
+def replay_day(parquet_dir: str | Path, symbol: str, day: str, price_unit: float) -> ReplayResult:
     """Replay one converted day: data/parquet/incremental_book_L2/<symbol>/<day>.parquet."""
     path = book_updates_path(parquet_dir, symbol, day)
-    return replay_rows(iter_book_rows(path, tick_size))
+    return replay_rows(iter_book_rows(path, price_unit))

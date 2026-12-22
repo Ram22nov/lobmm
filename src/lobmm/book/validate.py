@@ -43,7 +43,7 @@ def answers_from_arrays(
     bid_sz: np.ndarray,
     ask_px: np.ndarray,
     ask_sz: np.ndarray,
-    tick_size: float,
+    price_unit: float,
 ) -> Iterator[AnswerRow]:
     """Turn one batch of answer-key columns into rows; prices become integer ticks.
 
@@ -52,7 +52,7 @@ def answers_from_arrays(
     """
 
     def ticks(px: np.ndarray) -> np.ndarray:
-        return np.rint(np.nan_to_num(px / tick_size, nan=-1.0)).astype(np.int64)
+        return np.rint(np.nan_to_num(px / price_unit, nan=-1.0)).astype(np.int64)
 
     arrays = (ticks(bid_px), bid_sz, ticks(ask_px), ask_sz)
     for i, (t, s) in enumerate(zip(local_timestamp.tolist(), seq.tolist(), strict=True)):
@@ -60,7 +60,7 @@ def answers_from_arrays(
 
 
 def iter_answer_rows(
-    path: str | Path, tick_size: float, levels: int = 25, batch_rows: int = 100_000
+    path: str | Path, price_unit: float, levels: int = 25, batch_rows: int = 100_000
 ) -> Iterator[AnswerRow]:
     """Yield every row of one book_snapshot_25 Parquet file, in seq order (checked)."""
     path = Path(path)
@@ -86,7 +86,7 @@ def iter_answer_rows(
             raise ValueError(f"{path}: answer-key local_timestamp goes backwards")
         grid = {kind: np.column_stack([col[c] for c in cols]) for kind, cols in names.items()}
         yield from answers_from_arrays(
-            seq, ts, grid["bid_px"], grid["bid_sz"], grid["ask_px"], grid["ask_sz"], tick_size
+            seq, ts, grid["bid_px"], grid["bid_sz"], grid["ask_px"], grid["ask_sz"], price_unit
         )
         next_seq += n
         if n:
@@ -214,16 +214,16 @@ def validate_day(
     parquet_dir: str | Path,
     symbol: str,
     day: str,
-    tick_size: float,
+    price_unit: float,
     levels: int = 25,
     reset_skip_s: float = 30,
 ) -> tuple[ReplayResult, ValidationResult]:
     """Replay one day and check it against that day's answer key."""
     checker = AnswerKeyChecker(
-        iter_answer_rows(answer_key_path(parquet_dir, symbol, day), tick_size, levels),
+        iter_answer_rows(answer_key_path(parquet_dir, symbol, day), price_unit, levels),
         levels=levels,
         reset_skip_us=int(reset_skip_s * 1_000_000),
     )
-    rows = iter_book_rows(book_updates_path(parquet_dir, symbol, day), tick_size)
+    rows = iter_book_rows(book_updates_path(parquet_dir, symbol, day), price_unit)
     replay = replay_rows(rows, on_message_end=checker.on_message_end)
     return replay, checker.finish()
