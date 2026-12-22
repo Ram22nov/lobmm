@@ -22,6 +22,21 @@
   - 0 crossed messages; final book 77.41 / 77.42 (1 tick), 1,775 bid and 1,718 ask levels
   - 18.5 s for the day (1.5M rows/s): pure Python is fast enough for now
 
+## 2026-12-21: book validated against the answer key
+- OrderBook keeps a sorted price list per side: top(25) went from 0.7 ms to ~1 us;
+  one SOL day replays in 16.8 s
+- `lobmm validate`: after every message, the top 25 levels (prices and sizes, both sides)
+  must equal the latest book_snapshot_25 row at or before that time; mismatches are
+  recorded, never corrected from the answer key
+- SOL book prices stored in 0.001 units: >= 99.999% sit on the 0.01 tick, but a few rows a
+  day sit at 3-decimal prices (likely old orders); XRP is 100% on its 0.0001 tick
+- 12 research days, SOL + XRP: 749,516,499 rows and 42,989,028 messages checked against
+  39,693,991 answer rows: 0 mismatches, 0 unmatched answer rows, 0 crossed books
+  (~17 min for all 24 day-files)
+- Locked test days not opened; they get the same check in the final run
+- For market facts: messages per day ~1.5-1.6M through May 2026, ~2.9M from June 2026;
+  resets per day vary from 1 to 14; tick/price SOL 0.47-1.32 bp, XRP 0.34-0.97 bp
+
 ## Next
-- Validate the rebuilt book against book_snapshot_25 (top 25 prices and sizes) on
-  2026-07-01, then all 16 SOL days and XRP
+- Market facts: spread, depth and mid-price moves per day; the June 2026 change;
+  reset gap -> book.reset_skip_s
