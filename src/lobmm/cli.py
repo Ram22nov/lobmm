@@ -5,6 +5,7 @@ uv run lobmm download --day 2026-07-01 --symbols SOLUSDT XRPUSDT BTCUSDT
 uv run lobmm convert --day 2026-07-01
 uv run lobmm replay --day 2026-07-01 --symbol SOLUSDT
 uv run lobmm validate --all-days --symbols SOLUSDT XRPUSDT
+uv run lobmm sample --all-days --symbols SOLUSDT XRPUSDT
 """
 
 from __future__ import annotations
@@ -193,6 +194,66 @@ def _cmd_validate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _days_to_run(args: argparse.Namespace, cfg: dict) -> list[str] | None:
+    """--all-days = research days; otherwise --day or dev_day. None if a locked day is refused."""
+    from lobmm.config import get_research_days, get_test_days
+
+    if args.all_days:
+        days = [d.isoformat() for d in get_research_days(cfg)]
+    else:
+        days = [args.day or str(cfg["days"]["dev_day"])]
+    test_days = {d.isoformat() for d in get_test_days(cfg)}
+    locked = [d for d in days if d in test_days]
+    if locked and not args.allow_test_day:
+        print(f"{', '.join(locked)}: locked test day(s), not opened (final run: --allow-test-day)")
+        return None
+    return days
+
+
+def _cmd_sample(args: argparse.Namespace) -> int:
+    from lobmm.book.sample import sample_day
+    from lobmm.config import REPO_ROOT, ConfigError, get_price_unit
+
+    cfg = load_config(args.config)
+    days = _days_to_run(args, cfg)
+    if days is None:
+        return 1
+    symbols = args.symbols or [cfg["market"]["symbol"]]
+    try:
+        units = {s: get_price_unit(cfg, s) for s in symbols}
+    except ConfigError as e:
+        print(e)
+        return 1
+
+    parquet_dir = REPO_ROOT / cfg["data"]["parquet_dir"]
+    interim_dir = REPO_ROOT / cfg["data"]["interim_dir"]
+    interval_ms = cfg["sampling"]["interval_ms"]
+    print(
+        f"{'day':10}  {'symbol':8} {'photos':>9} {'before 1st':>10} {'in gaps':>8} "
+        f"{'resets':>6} {'messages':>10} {'secs':>5}",
+        flush=True,
+    )
+    for symbol in symbols:
+        for day in days:
+            rep, st, _ = sample_day(
+                parquet_dir,
+                interim_dir,
+                symbol,
+                day,
+                units[symbol],
+                interval_ms=interval_ms,
+                levels=cfg["sampling"]["levels"],
+                depth_levels=cfg["book"]["top_n"],
+            )
+            print(
+                f"{day:10}  {symbol:8} {st.photos:>9,} {st.before_first:>10,} {st.in_gaps:>8,} "
+                f"{rep.resets:>6} {rep.messages:>10,} {rep.seconds:>5.0f}",
+                flush=True,
+            )
+    print(f"\nsaved to {interim_dir / 'samples'} (one Parquet file per contract and day)")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lobmm", description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="path to a YAML config")
@@ -227,6 +288,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--symbols", nargs="+", help="default: market.symbol in the config")
     p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
     p.set_defaults(func=_cmd_validate)
+
+    p = sub.add_parser("sample", help="photograph the rebuilt book every 100 ms and save it")
+    p.add_argument("--day", help="YYYY-MM-DD (default: days.dev_day in the config)")
+    p.add_argument("--all-days", action="store_true", help="every research day")
+    p.add_argument("--symbols", nargs="+", help="default: market.symbol in the config")
+    p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
+    p.set_defaults(func=_cmd_sample)
 
     return parser
 

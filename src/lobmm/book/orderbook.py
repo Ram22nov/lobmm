@@ -1,8 +1,9 @@
 """A price-level (L2) order book for one contract, rebuilt from Tardis incremental updates.
 
 Design (see notebooks/book_design.md):
-- Prices are stored as integer ticks: 73.64 with tick 0.01 -> 7364. Integers are exact;
-  floats are not (73.65 - 73.64 = 0.010000000000005).
+- Prices are stored as whole numbers of price units (market.price_unit in the config: the
+  exchange tick, or finer, like SOL's 0.001): 73.64 -> 73640. In this file a "tick" means
+  one price unit. Integers are exact; floats are not (73.65 - 73.64 = 0.010000000000005).
 - Each side is a dict: tick -> size (in coins). A level with size 0 is never stored.
 - Next to each dict, a sorted list of that side's ticks (ascending). It changes only when a
   level appears or disappears (a size change leaves it alone), using binary search.
@@ -70,7 +71,7 @@ class OrderBook:
         0. an unknown side is an error
         a. amount > 0: store the size; a better price (or the first level) becomes the best
         b. amount = 0: remove the level if present (nothing to do if absent; never store 0);
-           only if the removed level was the best, rescan that side for the new best
+           if the removed level was the best, the next one in the sorted list takes over
         """
         if side == BID:
             self._apply_bid(tick, amount)

@@ -24,6 +24,7 @@ book:
 data:
   raw_dir: data/raw
   parquet_dir: data/parquet
+  interim_dir: data/interim       # derived data, e.g. 100 ms book samples (git-ignored)
   data_types: [incremental_book_L2, book_snapshot_25, trades, derivative_ticker]
 
 days:
@@ -57,7 +58,8 @@ days:
   weekend: ["2025-11-01", "2026-02-01", "2026-03-01", "2026-08-01", "2026-11-01"]
 
 sampling:
-  interval_ms: 100
+  interval_ms: 100                # the book is photographed every 100 ms
+  levels: 5                       # price levels per side kept in each photo
   horizons_s: [1, 5, 30]
   decay_horizons_s: [1, 2, 5, 10, 30, 60]
 

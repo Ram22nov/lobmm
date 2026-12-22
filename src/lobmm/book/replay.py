@@ -15,10 +15,10 @@ Loading: rows come out in seq order as plain Python values
     (local_timestamp, is_snapshot, side, tick, amount)
 where `tick` is the price as a whole number of price units (market.price_unit in the
 config: the exchange tick, or finer for contracts with a few off-tick levels, like SOL).
-read from Parquet in batches, so a full day (~28M rows for SOLUSDT) is never held in
-memory as Python objects all at once. Each batch is checked before any row is used:
-seq has no gaps and never goes backwards, side is "bid" or "ask", amounts are >= 0,
-and every price sits on the tick grid (catches a wrong tick size in the config).
+Rows are read from Parquet in batches, so a full day (~28M rows for SOLUSDT) is never held
+in memory as Python objects all at once. Each batch is checked before any row is used:
+seq has no gaps and never goes backwards, side is "bid" or "ask", amounts are >= 0, and
+every price is a whole number of price units (catches a wrong unit in the config).
 """
 
 from __future__ import annotations
@@ -34,6 +34,9 @@ from lobmm.book.orderbook import ASK, BID, OrderBook
 
 # (local_timestamp in microseconds, is_snapshot, side, tick, amount)
 Row = tuple[int, bool, str, int, float]
+
+# on_message_end(result, t, last_seq, next_t, next_starts_block): see replay_rows
+MessageHook = Callable[["ReplayResult", int, int, "int | None", bool], None]
 
 LOAD_COLUMNS = ["seq", "local_timestamp", "is_snapshot", "side", "price", "amount"]
 
@@ -155,26 +158,32 @@ def replay_rows(
     rows: Iterable[Row],
     book: OrderBook | None = None,
     max_examples: int = 1000,
-    on_message_end: Callable[[ReplayResult, int, int], None] | None = None,
+    on_message_end: MessageHook | None = None,
 ) -> ReplayResult:
     """Apply every row to the book in order; check for a crossed book after each message.
 
-    on_message_end(result, local_timestamp, last_seq), if given, is called once per message,
-    after the crossed check and before any reset clears the book (the answer-key check
-    uses it).
+    on_message_end(result, t, last_seq, next_t, next_starts_block), if given, is called once
+    per message, after the crossed check and before any reset clears the book:
+        t                  local_timestamp of the finished message
+        last_seq           seq of its last row
+        next_t             local_timestamp of the next message (None after the last one)
+        next_starts_block  True if the next message starts a snapshot block (a reset)
+    The answer-key check and the 100 ms sampler plug in here.
     """
     res = ReplayResult(book=book if book is not None else OrderBook())
     book = res.book
     apply, is_crossed = book.apply, book.is_crossed
 
-    def judge_finished_message(ts: int, last_seq: int) -> None:
+    def judge_finished_message(
+        ts: int, last_seq: int, next_t: int | None, next_starts_block: bool
+    ) -> None:
         res.messages += 1
         if is_crossed():
             res.crossed_messages += 1
             if len(res.crossed_examples) < max_examples:
                 res.crossed_examples.append((ts, last_seq, book.best_bid, book.best_ask))
         if on_message_end is not None:
-            on_message_end(res, ts, last_seq)
+            on_message_end(res, ts, last_seq, next_t, next_starts_block)
 
     start = time.perf_counter()
     n = 0  # rows applied so far = seq of the next row
@@ -182,15 +191,17 @@ def replay_rows(
     prev_snapshot = False
 
     for ts, is_snapshot, side, tick, amount in rows:
+        starts_block = is_snapshot and not prev_snapshot
+
         # A. A new timestamp (or the snapshot flag flipping) means the previous message
         #    is complete: judge it now, while the book still holds its result.
         if n and (ts != prev_ts or is_snapshot != prev_snapshot):
             if ts == prev_ts:
                 res.flag_flips_within_timestamp += 1
-            judge_finished_message(prev_ts, n - 1)
+            judge_finished_message(prev_ts, n - 1, ts, starts_block)
 
         # B. First row of a snapshot block (or of the file): start from an empty book.
-        if is_snapshot and not prev_snapshot:
+        if starts_block:
             book.clear()
             res.reset_times.append(ts)
 
@@ -202,7 +213,7 @@ def replay_rows(
 
     # D. The last message never sees a "next row": judge it here.
     if n:
-        judge_finished_message(prev_ts, n - 1)
+        judge_finished_message(prev_ts, n - 1, None, False)
 
     res.rows = n
     res.seconds = time.perf_counter() - start

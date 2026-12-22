@@ -145,7 +145,14 @@ class AnswerKeyChecker:
         self._reset_skip_us = reset_skip_us
         self._max_examples = max_examples
 
-    def on_message_end(self, res: ReplayResult, t: int, last_seq: int) -> None:
+    def on_message_end(
+        self,
+        res: ReplayResult,
+        t: int,
+        last_seq: int,
+        next_t: int | None = None,
+        next_starts_block: bool = False,
+    ) -> None:
         v = self.result
 
         # 1. Move through the answer rows up to time t; the last one becomes "latest".
