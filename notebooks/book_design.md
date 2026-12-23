@@ -31,6 +31,7 @@ Why: snapshot rows are built from the same messages, so they should carry the sa
 
 ## Q8. The seconds around a reset
 Choice: the rebuild processes every row and records reset times; features and the backtester skip a window after each reset (config book.reset_skip_s, start at 30 s; tune after measuring the gap).
+Update 2026-12-22 (market facts): set to 60 s. Gaps before reconnects were up to 12 s, and 1 s moves and off-quote trades stayed above normal for 30-60 s after a reconnect.
 Why: the feed was disconnected before each reset, and book/trade times look out of step right after a snapshot.
 
 ## Q9. Speed

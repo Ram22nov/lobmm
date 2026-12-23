@@ -19,7 +19,9 @@ market:
 
 book:
   top_n: 25                       # levels per side compared against book_snapshot_25
-  reset_skip_s: 30                # later stages ignore this many seconds after each snapshot reset
+  reset_skip_s: 60                # later stages ignore this many seconds after each snapshot reset
+                                  # (Phase B: gaps before reconnects up to 12 s; moves and
+                                  # off-quote trades stay above normal for 30-60 s after)
 
 data:
   raw_dir: data/raw

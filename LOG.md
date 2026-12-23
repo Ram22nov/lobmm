@@ -37,6 +37,34 @@
 - For market facts: messages per day ~1.5-1.6M through May 2026, ~2.9M from June 2026;
   resets per day vary from 1 to 14; tick/price SOL 0.47-1.32 bp, XRP 0.34-0.97 bp
 
+## 2026-12-22: market facts (Phase B)
+- `lobmm sample`: the rebuilt book photographed every 100 ms (top 5 levels, depth over 25
+  levels, messages since the last photo, book age, time since reset) for the 12 research
+  days x SOL, XRP: 864,000 grid times a day, minus 8-30 before the first message and the
+  gaps before reconnects
+- notebooks 01 and 01b (research days only), main facts:
+  - spread = 1 tick 99.7-99.998% of the time (XRP 98.8-99.995%); 1 tick = 0.47-1.32 bp
+    for SOL and 0.34-0.95 bp for XRP, rising as prices fell
+  - best level SOL 558-1,967 coins (63k-165k USD); 1,000-3,200 typical trades to clear
+    it; only 0.1-1.5% of SOL trades (0.4-4% XRP) sweep it alone
+  - 1 s moves 0.4-1.8 bp, 30 s 2.7-10.9 bp; moves slightly continue (back-to-back 1 s
+    correlation +0.02 to +0.12, variance ratio above 1)
+  - best price lasts 0.2-3 s (median), changing 7-139 times a minute
+  - busiest hours 13-17 and 0 UTC (funding at 00 and 08 shows as small spikes), quietest
+    5 and 10-11 UTC; the typical 1 s move doubles between quiet and busy hours
+  - 46 reconnects per contract; silent gap before each median 1.5 s, max 12.3 s; 1 s moves
+    and off-quote trades stay above normal for 30-60 s afterwards
+  - funding 0.1-1.4 bp per 8 h on average, paid only by positions open at 00, 08, 16 UTC
+  - feed delay median 2-3 ms; worst 1% of trades up to 133 ms (2026)
+  - book messages per day double from June 2026 while trading does not: a recording change
+- Decisions:
+  - book.reset_skip_s 30 -> 60 s; also drop samples whose target window crosses a reset
+  - horizons stay 1, 5, 30 s
+  - pool the 12 research days, measure moves and P&L in ticks, report per day and
+    2025 vs 2026; holidays and weekends kept but marked
+  - message counts are not comparable across June 2026, so never use them raw as features
+  - order latency base stays 50 ms (feed delay is 2-3 ms; the grid tests 0, 50, 200, 500 ms)
+
 ## Next
-- Market facts: spread, depth and mid-price moves per day; the June 2026 change;
-  reset gap -> book.reset_skip_s
+- Phase C: features on the 100 ms photos (imbalance, microprice, order-flow imbalance,
+  trade flow) and targets at 1, 5, 30 s in ticks; leakage tests
