@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from lobmm.book.sample import DAY_US, day_start_us
-from lobmm.research.targets import grid_slots, horizon_steps, make_targets, target_column
+from lobmm.research.targets import make_targets, target_column
 
 DAY0 = day_start_us("2026-07-01")
 STEP = 100_000  # 100 ms in microseconds
@@ -52,33 +52,8 @@ def row_at(targets, clock):
     return rows.iloc[0]
 
 
-def test_horizon_steps():
-    assert horizon_steps(1) == 10
-    assert horizon_steps(5) == 50
-    assert horizon_steps(30) == 300
-    assert 0.3 / 0.1 < 3  # float noise: int(0.3 / 0.1) is 2
-    assert horizon_steps(0.3) == 3
-    assert 32.3 * 1000 / 100 < 323  # the same trap with milliseconds
-    assert horizon_steps(32.3) == 323
-    assert horizon_steps(1, interval_ms=50) == 20
-    for bad in (0.05, 0, -1):
-        with pytest.raises(ValueError):
-            horizon_steps(bad)
-
-
 def test_target_column():
     assert [target_column(h) for h in (1, 5, 30, 0.5)] == ["y_1s", "y_5s", "y_30s", "y_0.5s"]
-
-
-def test_grid_slots_checks_the_times():
-    assert list(grid_slots(np.array([at("00:00:00.0"), at("00:00:00.3")]))) == [0, 3]
-    assert list(grid_slots(np.array([at("23:59:59.9")]))) == [863_999]
-    with pytest.raises(ValueError, match="grid"):
-        grid_slots(np.array([at("10:00:00.0") + 1]))
-    with pytest.raises(ValueError, match="increase"):
-        grid_slots(np.array([at("10:00:00.1"), at("10:00:00.1")]))
-    with pytest.raises(ValueError, match="one day"):
-        grid_slots(np.array([at("23:59:59.9"), at("23:59:59.9") + STEP]))
 
 
 def test_moves_in_ticks_and_float_noise():

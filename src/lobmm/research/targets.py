@@ -25,46 +25,12 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from lobmm.book.sample import DAY_US
-
-
-def horizon_steps(h: float, interval_ms: int = 100) -> int:
-    """Grid steps in h seconds, e.g. 1 s -> 10 at 100 ms.
-
-    Rounded, not truncated: in floating point 0.3 / 0.1 = 2.9999999999999996, and int() of that
-    is 2.
-    """
-    steps = h * 1000 / interval_ms
-    m = round(steps)
-    if m < 1 or abs(steps - m) > 1e-6:
-        raise ValueError(f"horizon {h} s is not a whole number of {interval_ms} ms grid steps")
-    return m
+from lobmm.book.grid import grid_slots, horizon_steps, on_grid, slots_per_day
 
 
 def target_column(h: float) -> str:
     """Name of the target column: y_1s, y_5s, y_30s (y_0.5s for half a second)."""
     return f"y_{h:g}s"
-
-
-def grid_slots(t: np.ndarray, interval_ms: int = 100) -> np.ndarray:
-    """Slot of each photo on its day's grid: 0 at midnight, 1 at 00:00:00.1, ...
-
-    Checks that the times sit on the grid, increase, and belong to one day.
-    """
-    t = np.asarray(t, dtype=np.int64)
-    if len(t) == 0:
-        return t
-    step = interval_ms * 1_000
-    day0 = int(t[0]) - int(t[0]) % DAY_US
-    offset = t - day0
-    if np.any(offset % step != 0):
-        raise ValueError(f"photo times are not on the {interval_ms} ms grid")
-    k = offset // step
-    if np.any(np.diff(k) <= 0):
-        raise ValueError("photo times must increase")
-    if k[-1] >= DAY_US // step:
-        raise ValueError("photos span more than one day")
-    return k
 
 
 def make_targets(
@@ -82,17 +48,15 @@ def make_targets(
     """
     t = photos["t"].to_numpy(dtype=np.int64)
     k = grid_slots(t, interval_ms)
-    n = DAY_US // (interval_ms * 1_000)
+    n = slots_per_day(interval_ms)
 
     # 1. Mid and the reset stopwatch on the full day grid; NaN where there is no photo.
     bid = photos["bid_px_0"].to_numpy(dtype=np.float64)
     ask = photos["ask_px_0"].to_numpy(dtype=np.float64)
     mid = (bid + ask) / 2
     since = photos["since_reset_s"].to_numpy(dtype=np.float64)
-    mid_grid = np.full(n, np.nan)
-    mid_grid[k] = mid
-    since_grid = np.full(n, np.nan)
-    since_grid[k] = since
+    mid_grid = on_grid(k, mid, n)
+    since_grid = on_grid(k, since, n)
 
     out: dict[str, np.ndarray] = {"t": t}
     for h in horizons_s:
