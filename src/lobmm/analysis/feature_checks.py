@@ -2,7 +2,11 @@
 
 Not research: these check that the features came out as designed, on the real research days.
 - coverage: how many rows are usable, and whether usable rows have every feature and target.
-- bounds: values that must stay inside fixed limits (imbalances in [-1, 1], ...).
+- bounds: values that must stay inside fixed limits (imbalances in [-1, 1], a spread above 0,
+  ...).
+- spread_facts: how often the spread is below one tick. SOL has a few resting orders at
+  3-decimal prices (LOG, 2026-12-21: likely old orders, off the 0.01 tick); when one is the
+  best price the spread can be half a tick. Allowed, but counted.
 - past_equals_future: ret_h at g + h must equal y_h at g, NaN together (both are the mid move
   over the same window).
 - same_window: OFI and trade flow against the mid move over the SAME window (not a forecast).
@@ -44,7 +48,6 @@ LIMITS = {
     "imb_": (-1.0, 1.0),
     "tflow_": (-1.0, 1.0),
     "tvol_": (0.0, np.inf),
-    "spread_ticks": (1.0, np.inf),
     "l1_size_5min": (0.0, np.inf),
     "mid_changes_": (0.0, 300.0),
 }
@@ -58,11 +61,24 @@ def bounds(rows: pd.DataFrame) -> dict[str, bool]:
             if name.startswith(prefix):
                 v = rows[name].dropna().to_numpy()
                 out[name] = bool(np.all((v >= low) & (v <= high)))
+    if "spread_ticks" in rows:
+        spread = rows["spread_ticks"].dropna()
+        out["spread_above_0"] = bool((spread > 0).all())  # never crossed or locked
     if "micro_ticks" in rows and "spread_ticks" in rows:
         ok = rows["micro_ticks"].notna()
         half = rows.loc[ok, "spread_ticks"] / 2 + 1e-9
         out["micro_within_half_spread"] = bool((rows.loc[ok, "micro_ticks"].abs() <= half).all())
     return out
+
+
+def spread_facts(rows: pd.DataFrame) -> dict[str, float]:
+    """% of rows with a spread below one tick (off-tick resting prices), and the smallest spread."""
+    spread = rows["spread_ticks"].dropna()
+    return {
+        "subtick_spread_pct": 100 * float((spread < 1).mean()),
+        "subtick_rows": float((spread < 1).sum()),
+        "min_spread_ticks": float(spread.min()),
+    }
 
 
 def past_equals_future(

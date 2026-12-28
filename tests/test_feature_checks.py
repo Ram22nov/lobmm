@@ -4,7 +4,13 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from lobmm.analysis.feature_checks import bounds, coverage, past_equals_future, same_window
+from lobmm.analysis.feature_checks import (
+    bounds,
+    coverage,
+    past_equals_future,
+    same_window,
+    spread_facts,
+)
 from lobmm.book.sample import day_start_us
 from lobmm.research.dataset import build_rows
 
@@ -59,6 +65,19 @@ def test_bounds_pass_on_a_built_day_and_catch_a_bad_value():
     bad.loc[7, "tvol_5s"] = -0.1
     checks = bounds(bad)
     assert not checks["imb_1"] and not checks["tvol_5s"] and checks["imb_5"]
+
+
+def test_spread_check_allows_half_a_tick_but_not_crossed_or_locked():
+    rows = small_day()
+    assert spread_facts(rows)["subtick_spread_pct"] == 0.0
+    half = rows.copy()
+    half.loc[3, "spread_ticks"] = 0.5  # an old order resting at a 3-decimal price
+    assert bounds(half)["spread_above_0"]
+    facts = spread_facts(half)
+    assert facts["subtick_rows"] == 1 and facts["min_spread_ticks"] == 0.5
+    locked = rows.copy()
+    locked.loc[3, "spread_ticks"] = 0.0
+    assert not bounds(locked)["spread_above_0"]
 
 
 def test_past_equals_future_holds_and_catches_a_change():
