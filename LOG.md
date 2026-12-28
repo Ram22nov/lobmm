@@ -80,8 +80,20 @@
   typical queues) over 1, 5, 30 s
 - `lobmm features` writes the Phase D table per contract and day; end-to-end leakage test:
   changing every photo and trade after a time T changes no feature at or before T
+- `lobmm features` on the 24 day-files (4-6 s each): usable 99.1-99.9% of rows (each reset
+  costs 60 s), every usable row has every feature, targets on 99.5-100% of usable rows
+- notebooks/02_features_check.ipynb:
+  - every bound holds; the spread is never 0 or negative; SOL has 100 photos (0.001%) with
+    a spread below one tick, on 5 days, none after Feb 2026 (resting orders at 3-decimal
+    prices; smallest 0.1 tick); XRP none. The first run's "at least 1 tick" check was too
+    strict and was changed to "above 0"
+  - ret_h at g + h = y_h at g on ~10.4M photo pairs per contract and horizon: 0 mismatches
+  - correlation with the mid move over the same window: OFI median 0.79-0.86, trade flow
+    0.39-0.53, all positive; OFI explains about two-thirds of the same-window move, as in
+    Cont, Kukanov, Stoikov (2014); about 2 typical queues of net flow per tick
+  - XRP's best queues are very lopsided (imb_1 piles up near -1 and +1); most 1 s windows
+    have trades from one side only (tflow_1s at -1 or +1)
 
 ## Next
-- Run `lobmm features` on the 24 day-files and notebook 02 (coverage, bounds,
-  ret_h at g + h = y_h at g, OFI and trade-flow signs)
-- Phase D: signal research (IC table, decay curve, ridge vs LightGBM walk-forward)
+- Phase D: signal research on the 12 research days (IC table, decay curve, ridge vs
+  LightGBM walk-forward); then lobmm replaces the cross-momentum project on the resume
