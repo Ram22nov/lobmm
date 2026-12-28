@@ -14,7 +14,8 @@ of price, and backtests three quoting strategies under realistic fills, fees and
    quoting blindly?
 3. At what fees and delays does the strategy stop working?
 
-**Status:** in progress, week 1 (repo, data pipeline, order-book rebuild).
+**Status:** in progress. Done: order-book rebuild validated against Tardis snapshots, market
+facts, features and targets every 100 ms. Next: signal research.
 
 ## Setup
 
@@ -27,6 +28,19 @@ uv run pytest                # run the tests
 uv run lobmm show-config     # validate and print configs/base.yaml
 uv run lobmm download        # download the dev day for the candidate contracts
 ```
+
+## Pipeline
+
+```bash
+uv run lobmm download --day 2026-07-01                          # one Tardis day (repeat per day)
+uv run lobmm convert --all-days                                 # every downloaded day to Parquet
+uv run lobmm validate --all-days --symbols SOLUSDT XRPUSDT      # rebuilt book vs Tardis top 25
+uv run lobmm sample --all-days --symbols SOLUSDT XRPUSDT        # 100 ms photos + order-flow imbalance
+uv run lobmm features --all-days --symbols SOLUSDT XRPUSDT      # features, usable, targets per photo
+```
+
+For `validate`, `sample` and `features`, `--all-days` means the 12 research days; a locked
+test day is refused unless `--allow-test-day` is given (the final run only).
 
 ## Data
 

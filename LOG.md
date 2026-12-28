@@ -65,6 +65,23 @@
   - message counts are not comparable across June 2026, so never use them raw as features
   - order latency base stays 50 ms (feed delay is 2-3 ms; the grid tests 0, 50, 200, 500 ms)
 
+## 2026-12-23 to 12-28: features and targets (Phase C)
+- Rules in notebooks/features_design.md: one row per 100 ms photo on a full-day grid of
+  864,000 slots; windows looked up by slot, never by row; features look back over
+  (g - w, g], targets forward over (g, g + h]; NaN, never 0, where data is missing
+- Targets y_1s, y_5s, y_30s: mid move in ticks, NaN when the window runs past the day, into
+  a gap or across a reset (since_reset_s(g + h) < h); usable = 60 s or more after a reset
+- Book features: spread, imbalances (1, 5, 25 levels), microprice, past moves, mid changes
+  in 30 s, typical best-level size over 5 minutes
+- Order-flow imbalance per book message (Cont, Kukanov, Stoikov 2014), counted in the same
+  replay as the photos; photos re-run for the 24 day-files (~13 min): "no OFI" = resets on
+  every day, so every snapshot block is one message and no side of the book ever emptied
+- Trade flow by local_timestamp: tflow (aggressor balance, -1 to +1) and tvol (volume in
+  typical queues) over 1, 5, 30 s
+- `lobmm features` writes the Phase D table per contract and day; end-to-end leakage test:
+  changing every photo and trade after a time T changes no feature at or before T
+
 ## Next
-- Phase C: features on the 100 ms photos (imbalance, microprice, order-flow imbalance,
-  trade flow) and targets at 1, 5, 30 s in ticks; leakage tests
+- Run `lobmm features` on the 24 day-files and notebook 02 (coverage, bounds,
+  ret_h at g + h = y_h at g, OFI and trade-flow signs)
+- Phase D: signal research (IC table, decay curve, ridge vs LightGBM walk-forward)

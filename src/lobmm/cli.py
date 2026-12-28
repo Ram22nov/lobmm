@@ -6,6 +6,7 @@ uv run lobmm convert --day 2026-07-01
 uv run lobmm replay --day 2026-07-01 --symbol SOLUSDT
 uv run lobmm validate --all-days --symbols SOLUSDT XRPUSDT
 uv run lobmm sample --all-days --symbols SOLUSDT XRPUSDT
+uv run lobmm features --all-days --symbols SOLUSDT XRPUSDT
 """
 
 from __future__ import annotations
@@ -255,6 +256,67 @@ def _cmd_sample(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_features(args: argparse.Namespace) -> int:
+    import time
+
+    from lobmm.config import REPO_ROOT, ConfigError, get_tick_size
+    from lobmm.research import dataset
+    from lobmm.research.targets import target_column
+
+    cfg = load_config(args.config)
+    days = _days_to_run(args, cfg)
+    if days is None:
+        return 1
+    symbols = args.symbols or [cfg["market"]["symbol"]]
+    try:
+        ticks = {s: get_tick_size(cfg, s) for s in symbols}
+    except ConfigError as e:
+        print(e)
+        return 1
+
+    parquet_dir = REPO_ROOT / cfg["data"]["parquet_dir"]
+    interim_dir = REPO_ROOT / cfg["data"]["interim_dir"]
+    horizons = cfg["sampling"]["horizons_s"]
+    ys = [target_column(h) for h in horizons]
+    print(
+        f"{'day':10}  {'symbol':8} {'rows':>9} {'usable%':>8} {'feats%':>7} "
+        + " ".join(f"{y + '%':>7}" for y in ys)
+        + f" {'secs':>5}",
+        flush=True,
+    )
+    for symbol in symbols:
+        for day in days:
+            start = time.perf_counter()
+            try:
+                rows, _ = dataset.features_day(
+                    parquet_dir,
+                    interim_dir,
+                    symbol,
+                    day,
+                    ticks[symbol],
+                    horizons_s=horizons,
+                    interval_ms=cfg["sampling"]["interval_ms"],
+                    reset_skip_s=cfg["book"]["reset_skip_s"],
+                )
+            except (FileNotFoundError, ValueError) as e:
+                print(f"{day} {symbol}: {e}")
+                return 1
+            usable = rows["usable"].to_numpy()
+            features = rows.drop(columns=["t", "usable", *ys])
+            complete = features[usable].notna().all(axis=1).mean() if usable.any() else 0.0
+            have = [rows.loc[usable, y].notna().mean() if usable.any() else 0.0 for y in ys]
+            print(
+                f"{day:10}  {symbol:8} {len(rows):>9,} {100 * usable.mean():>8.2f} "
+                f"{100 * complete:>7.2f} "
+                + " ".join(f"{100 * x:>7.2f}" for x in have)
+                + f" {time.perf_counter() - start:>5.0f}",
+                flush=True,
+            )
+    print(f"\nsaved to {interim_dir / 'features'} (one Parquet file per contract and day)")
+    print("usable% = rows 60 s or more after a reset; feats% and y_h% are shares of usable rows")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lobmm", description=__doc__.splitlines()[0])
     parser.add_argument("--config", default=str(DEFAULT_CONFIG), help="path to a YAML config")
@@ -296,6 +358,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--symbols", nargs="+", help="default: market.symbol in the config")
     p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
     p.set_defaults(func=_cmd_sample)
+
+    p = sub.add_parser("features", help="features, usable and targets for every 100 ms photo")
+    p.add_argument("--day", help="YYYY-MM-DD (default: days.dev_day in the config)")
+    p.add_argument("--all-days", action="store_true", help="every research day")
+    p.add_argument("--symbols", nargs="+", help="default: market.symbol in the config")
+    p.add_argument("--allow-test-day", action="store_true", help="only for the final run")
+    p.set_defaults(func=_cmd_features)
 
     return parser
 

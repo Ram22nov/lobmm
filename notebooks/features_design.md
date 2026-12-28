@@ -58,9 +58,25 @@ Left out: messages and book_age_ms (the recording change of June 2026 breaks the
 - ofi_w = sum of the photos' ofi over (g - w, g] / l1_size_5min (in typical queues). A sum, so an empty slot adds 0 (a NaN would also break the running total). Valid when since_reset_s at g >= w, like ret_w; the 60 s rule is `usable`, not part of it.
 - `lobmm sample` prints "no OFI" per day: messages without a fair before. It should equal the resets (one snapshot message per reset).
 
+## Q9. Trade flow (agreed 2026-12-28)
+- Trades placed by local_timestamp, the time we received them. The exchange's timestamp is 2-133 ms earlier (feed delay): placing trades by it would let a photo know a trade before it arrived.
+- A trade at t goes to slot ceil((t - midnight) / 100 ms), like an OFI message: the photo at g knows the trades in (g - 100 ms, g].
+- side is the aggressor (buy = took the ask): buy[slot] += amount for buys, sell[slot] += amount for sells; any other side counts in neither. Volume, not a count.
+- B, S = buy and sell volume over (g - w, g] (running totals over the last m slots). Features look back; only targets look forward.
+- tflow_w = (B - S) / (B + S), from -1 to +1; 0 when nobody traded (a measurement, not missing data).
+- tvol_w = (B + S) / l1_size_5min, in typical best-level queues: tells "no trades" from "balanced trading", and one tiny trade (tflow = +1) from a real wave.
+- Valid when since_reset_s at g >= w; tvol also needs l1_size_5min.
+- Trade flow sees every trade at any price but no orders or cancels; OFI sees orders, cancels and trades, but only at the best levels.
+
+## Q10. The Phase D table (2026-12-28)
+- `uv run lobmm features` writes data/interim/features/<SYMBOL>/<day>.parquet: one row per photo with t, the book features (spread ... ofi_30s), the trade features (tflow, tvol), usable, y_1s, y_5s, y_30s.
+- Built in src/lobmm/research/dataset.py, the only place features and targets meet; a test checks that feature code never imports research code.
+- End-to-end leakage test: change every photo and trade after a cut time T; every feature at or before T stays the same, and so does every target that ends by T.
+- The command prints, per day, the share of usable rows and of usable rows with every feature (should be 100) and with each target.
+
 ## Pieces
 1. Targets and usable: done 2026-12-23 (src/lobmm/research/targets.py, tests/test_targets.py)
 2. Book features: done 2026-12-24, pseudocode check 2026-12-26 (src/lobmm/features/book.py, tests/test_book_features.py)
-3. Order-flow imbalance: code and tests 2026-12-28 (src/lobmm/book/ofi.py, ofi_w in features/book.py, tests/test_ofi.py); photos re-run with the ofi column
-4. Trade flow
-5. `lobmm features` and an end-to-end leakage test
+3. Order-flow imbalance: done 2026-12-28 (src/lobmm/book/ofi.py, ofi_w in features/book.py, tests/test_ofi.py); photos re-run: "no OFI" = resets on all 24 day-files (every snapshot block is one message; no side ever empty)
+4. Trade flow: done 2026-12-28 (src/lobmm/features/trades.py, tests/test_trade_features.py)
+5. `lobmm features` and the end-to-end leakage test: done 2026-12-28 (src/lobmm/research/dataset.py, tests/test_dataset.py); notebooks/02_features_check.ipynb checks the real days
