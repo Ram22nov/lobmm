@@ -148,6 +148,9 @@ class ReplayResult:
     # (expected 0; if not, snapshots share timestamps with normal rows)
     flag_flips_within_timestamp: int = 0
     seconds: float = 0.0
+    # True while on_message_end runs for a message made of snapshot rows (the book being
+    # reloaded, at the start of the file or after a reconnect), False for a normal message.
+    message_is_snapshot: bool = False
 
     @property
     def resets(self) -> int:
@@ -168,14 +171,15 @@ def replay_rows(
         last_seq           seq of its last row
         next_t             local_timestamp of the next message (None after the last one)
         next_starts_block  True if the next message starts a snapshot block (a reset)
-    The answer-key check and the 100 ms sampler plug in here.
+    and result.message_is_snapshot tells whether the finished message was snapshot rows.
+    The answer-key check, the 100 ms sampler and the OFI counter plug in here.
     """
     res = ReplayResult(book=book if book is not None else OrderBook())
     book = res.book
     apply, is_crossed = book.apply, book.is_crossed
 
     def judge_finished_message(
-        ts: int, last_seq: int, next_t: int | None, next_starts_block: bool
+        ts: int, last_seq: int, next_t: int | None, next_starts_block: bool, snapshot: bool
     ) -> None:
         res.messages += 1
         if is_crossed():
@@ -183,6 +187,7 @@ def replay_rows(
             if len(res.crossed_examples) < max_examples:
                 res.crossed_examples.append((ts, last_seq, book.best_bid, book.best_ask))
         if on_message_end is not None:
+            res.message_is_snapshot = snapshot  # a flag flip ends a message: one flag per message
             on_message_end(res, ts, last_seq, next_t, next_starts_block)
 
     start = time.perf_counter()
@@ -198,7 +203,7 @@ def replay_rows(
         if n and (ts != prev_ts or is_snapshot != prev_snapshot):
             if ts == prev_ts:
                 res.flag_flips_within_timestamp += 1
-            judge_finished_message(prev_ts, n - 1, ts, starts_block)
+            judge_finished_message(prev_ts, n - 1, ts, starts_block, prev_snapshot)
 
         # B. First row of a snapshot block (or of the file): start from an empty book.
         if starts_block:
@@ -213,7 +218,7 @@ def replay_rows(
 
     # D. The last message never sees a "next row": judge it here.
     if n:
-        judge_finished_message(prev_ts, n - 1, None, False)
+        judge_finished_message(prev_ts, n - 1, None, False, prev_snapshot)
 
     res.rows = n
     res.seconds = time.perf_counter() - start

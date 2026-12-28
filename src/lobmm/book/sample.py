@@ -18,18 +18,26 @@ Rules (agreed 2026-12-22):
 
 Each photo (one row) holds: grid time, the top `levels` prices and sizes per side, the total
 size in the top `depth_levels` per side, how many messages ended since the previous photo,
-milliseconds since the book last changed, and seconds since the last reset.
+milliseconds since the book last changed, seconds since the last reset, and the order-flow
+imbalance of the messages in (g - 100 ms, g] (`ofi`, counted by book/ofi.py in the same replay).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 
-from lobmm.book.replay import ReplayResult, book_updates_path, iter_book_rows, replay_rows
+from lobmm.book.replay import (
+    ReplayResult,
+    Row,
+    book_updates_path,
+    iter_book_rows,
+    replay_rows,
+)
 
 DAY_US = 86_400_000_000
 
@@ -51,6 +59,7 @@ class SampleStats:
     photos: int  # rows written
     before_first: int  # grid times before the first message
     in_gaps: int  # grid times dropped in the gaps before resets
+    no_ofi: int = 0  # messages with no fair "before" for OFI (= resets if every block is 1 message)
 
 
 class BookSampler:
@@ -168,6 +177,33 @@ class BookSampler:
         return out, stats
 
 
+def photograph_rows(
+    rows: Iterable[Row],
+    start_us: int,
+    price_unit: float,
+    interval_ms: int = 100,
+    levels: int = 5,
+    depth_levels: int = 25,
+    span_us: int = DAY_US,
+) -> tuple[ReplayResult, dict[str, np.ndarray], SampleStats]:
+    """Replay the rows once with two hooks: the photos and the OFI counter. Nothing is saved."""
+    from lobmm.book.ofi import OfiCounter
+
+    interval_us = interval_ms * 1_000
+    sampler = BookSampler(start_us, interval_us, span_us, levels, depth_levels)
+    flow = OfiCounter(start_us, interval_us, span_us)
+
+    def on_message_end(res, t, last_seq, next_t, next_starts_block) -> None:
+        sampler.on_message_end(res, t, last_seq, next_t, next_starts_block)
+        flow.on_message_end(res, t, last_seq, next_t, next_starts_block)
+
+    replay = replay_rows(rows, on_message_end=on_message_end)
+    columns, stats = sampler.finish(price_unit)
+    columns["ofi"] = flow.at_photos(columns["t"])
+    stats.no_ofi = flow.no_before
+    return replay, columns, stats
+
+
 def sample_day(
     parquet_dir: str | Path,
     interim_dir: str | Path,
@@ -182,12 +218,10 @@ def sample_day(
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    sampler = BookSampler(
-        day_start_us(day), interval_ms * 1_000, levels=levels, depth_levels=depth_levels
-    )
     rows = iter_book_rows(book_updates_path(parquet_dir, symbol, day), price_unit)
-    replay = replay_rows(rows, on_message_end=sampler.on_message_end)
-    columns, stats = sampler.finish(price_unit)
+    replay, columns, stats = photograph_rows(
+        rows, day_start_us(day), price_unit, interval_ms, levels, depth_levels
+    )
 
     out = samples_path(interim_dir, symbol, day)
     out.parent.mkdir(parents=True, exist_ok=True)

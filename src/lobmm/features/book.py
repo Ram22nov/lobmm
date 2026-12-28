@@ -15,6 +15,10 @@ Rules (2026-12-24; notebooks/features_design.md):
   input.
 - Differences in ticks (spread_ticks, ret_h) are rounded to 6 decimals like the targets; ratios
   (imbalances, micro_ticks) and the mean size are left as they are.
+- ofi_w (2026-12-28) = the photos' `ofi` (book/ofi.py: e summed over (g - 100 ms, g]) summed over
+  the window (g - w, g], divided by l1_size_5min: net pressure in typical best-level queues.
+  It is a sum, so an empty slot adds 0 (no messages, no flow; a NaN would also break the running
+  total for the rest of the day). Same validity as ret_w: since_reset_s at g >= w.
 """
 
 from __future__ import annotations
@@ -46,6 +50,11 @@ def return_column(h: float) -> str:
     return f"ret_{h:g}s"
 
 
+def ofi_column(w: float) -> str:
+    """Name of an order-flow imbalance column: ofi_1s, ofi_5s, ofi_30s."""
+    return f"ofi_{w:g}s"
+
+
 def _look_back(
     k: np.ndarray, mid_grid: np.ndarray, since: np.ndarray, h: float, interval_ms: int
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -68,8 +77,10 @@ def book_features(
     """Book features for every photo of one day (`lobmm sample` output), in the same order.
 
     Columns: t, spread_ticks, imb_1, imb_5, imb_25, micro_ticks, ret_{h}s for each horizon,
-    mid_changes_30s, l1_size_5min.
+    mid_changes_30s, l1_size_5min, ofi_{h}s for each horizon (windows of h seconds).
     """
+    if "ofi" not in photos.columns:
+        raise ValueError("the photos have no ofi column: re-run `uv run lobmm sample` for this day")
     t = photos["t"].to_numpy(dtype=np.int64)
     k = grid_slots(t, interval_ms)
     n = slots_per_day(interval_ms)
@@ -120,5 +131,15 @@ def book_features(
     some = photos_in_window > 0
     mean[some] = total[some] / photos_in_window[some]
     out["l1_size_5min"] = mean
+
+    # 5. Order-flow imbalance over (g - w, g], in typical best-level queues.
+    ofi_grid = on_grid(k, photos["ofi"].to_numpy(dtype=np.float64), n)
+    ofi_grid[np.isnan(ofi_grid)] = 0.0  # an empty slot had no messages: it adds nothing
+    for w in horizons_s:
+        total = trailing_sum(ofi_grid, k, horizon_steps(w, interval_ms))
+        ok = (since >= w) & (mean > 0)  # no reset in (g - w, g]; a size to scale by
+        ofi = np.full(len(k), np.nan)
+        ofi[ok] = total[ok] / mean[ok]
+        out[ofi_column(w)] = ofi
 
     return pd.DataFrame(out)

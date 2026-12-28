@@ -50,9 +50,17 @@ Left out: messages and book_age_ms (the recording change of June 2026 breaks the
 - l1_size_5min skips empty slots (a gap counted as 0 would drag the mean down) and keeps photos from before a reconnect (it is only a scale).
 - Tick differences (spread_ticks, ret_h) are rounded to 6 decimals; ratios and the mean size are not.
 
+## Q8. Order-flow imbalance (agreed 2026-12-28)
+- e per whole book message (Cont, Kukanov, Stoikov 2014), from the best levels before (') and after:
+  e = 1[Pb >= Pb'] qb - 1[Pb <= Pb'] qb' - 1[Pa <= Pa'] qa + 1[Pa >= Pa'] qa'. Bid half: same price -> size change, up -> +new size, down -> -old size; ask half mirrored with the signs flipped. Positive = buying pressure.
+- No e without a fair "before": the first message, every message made of snapshot rows (the book reloaded after a reconnect: the jump from the stale book is missed messages lumped together, not flow), or a side empty before or now. Those levels still become the next "before".
+- A message at t goes to slot ceil((t - midnight) / 100 ms), the first photo that shows it; rounding down would leak. So each photo saves ofi = sum of e over (g - 100 ms, g]. Counted in the same replay as the photos (`lobmm sample`).
+- ofi_w = sum of the photos' ofi over (g - w, g] / l1_size_5min (in typical queues). A sum, so an empty slot adds 0 (a NaN would also break the running total). Valid when since_reset_s at g >= w, like ret_w; the 60 s rule is `usable`, not part of it.
+- `lobmm sample` prints "no OFI" per day: messages without a fair before. It should equal the resets (one snapshot message per reset).
+
 ## Pieces
 1. Targets and usable: done 2026-12-23 (src/lobmm/research/targets.py, tests/test_targets.py)
-2. Book features: code and tests 2026-12-24 (src/lobmm/features/book.py, tests/test_book_features.py); pseudocode check pending
-3. Order-flow imbalance (new replay hook)
+2. Book features: done 2026-12-24, pseudocode check 2026-12-26 (src/lobmm/features/book.py, tests/test_book_features.py)
+3. Order-flow imbalance: code and tests 2026-12-28 (src/lobmm/book/ofi.py, ofi_w in features/book.py, tests/test_ofi.py); photos re-run with the ofi column
 4. Trade flow
 5. `lobmm features` and an end-to-end leakage test

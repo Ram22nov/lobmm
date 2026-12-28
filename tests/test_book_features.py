@@ -24,6 +24,9 @@ COLUMNS = [
     "ret_30s",
     "mid_changes_30s",
     "l1_size_5min",
+    "ofi_1s",
+    "ofi_5s",
+    "ofi_30s",
 ]
 
 
@@ -33,7 +36,7 @@ def at(clock: str) -> int:
     return DAY0 + (int(h) * 3600 + int(m) * 60) * SEC + round(float(s) * SEC)
 
 
-def frame(t, bid, ask, bid_sz, ask_sz, since):
+def frame(t, bid, ask, bid_sz, ask_sz, since, ofi=None):
     """Photos with every column `lobmm sample` writes; levels 1-4 hold 10 coins one tick apart."""
     n = len(t)
     data = {"t": np.asarray(t, dtype=np.int64)}
@@ -45,6 +48,7 @@ def frame(t, bid, ask, bid_sz, ask_sz, since):
     data["bid_depth_25"] = data["bid_sz_0"] + 240.0
     data["ask_depth_25"] = data["ask_sz_0"] + 240.0
     data["since_reset_s"] = np.asarray(since, dtype=np.float32)
+    data["ofi"] = np.zeros(n) if ofi is None else np.asarray(ofi, dtype=np.float64)
     return pd.DataFrame(data)
 
 
@@ -56,7 +60,7 @@ def one_photo(bid=100.00, ask=100.01, bid_sz=10.0, ask_sz=10.0, **columns):
     return p
 
 
-def timeline(start, end, resets, gaps=(), changes=None, l1_size=None):
+def timeline(start, end, resets, gaps=(), changes=None, l1_size=None, ofi=None):
     """Photos every 100 ms in [start, end), built the way `lobmm sample` builds them.
 
     resets:  times when snapshot blocks start (the first one is the start of the day's book).
@@ -65,6 +69,7 @@ def timeline(start, end, resets, gaps=(), changes=None, l1_size=None):
     changes: None -> the mid goes up half a tick at every photo; otherwise a list of times at
              which the mid goes up one tick (the photo at that time shows the new mid).
     l1_size: function of the time -> best-level size on each side (default 10).
+    ofi:     function of the time -> the photo's ofi, the flow of its last 100 ms (default 0).
     """
     g = np.arange(start, end, STEP, dtype=np.int64)
     keep = g >= resets[0]
@@ -82,7 +87,8 @@ def timeline(start, end, resets, gaps=(), changes=None, l1_size=None):
         bid = 100.0 + TICK * level
         ask = bid + TICK
     size = np.full(len(g), 10.0) if l1_size is None else np.array([l1_size(x) for x in g], float)
-    return frame(g, bid, ask, size, size, (g - last_reset) / 1e6)
+    flow = None if ofi is None else np.array([ofi(x) for x in g], float)
+    return frame(g, bid, ask, size, size, (g - last_reset) / 1e6, flow)
 
 
 def row_at(table, clock):
@@ -222,6 +228,57 @@ def test_l1_size_window_is_the_last_5_minutes():
     assert row_at(f, "10:05:00.0")["l1_size_5min"] == pytest.approx(100.0)  # 10:00:00.0 left
 
 
+def test_ofi_window_is_g_minus_w_to_g_in_typical_queues():
+    flow = {at("10:00:00.0"): 4.0, at("10:00:01.0"): 6.0}
+    p = timeline(
+        at("09:55:00.0"),
+        at("10:00:10.0"),
+        [at("09:00:00.0")],
+        l1_size=lambda g: 20.0,
+        ofi=lambda g: flow.get(g, 0.0),
+    )
+    f = book_features(p, TICK)
+    assert row_at(f, "10:00:00.9")["ofi_1s"] == pytest.approx(4.0 / 20)
+    assert row_at(f, "10:00:01.0")["ofi_1s"] == pytest.approx(6.0 / 20)  # 10:00:00.0 just left
+    assert row_at(f, "10:00:04.9")["ofi_5s"] == pytest.approx(10.0 / 20)
+    assert row_at(f, "10:00:05.0")["ofi_5s"] == pytest.approx(6.0 / 20)
+    assert row_at(f, "10:00:05.0")["ofi_30s"] == pytest.approx(10.0 / 20)
+
+
+def test_ofi_needs_no_reset_in_the_window():
+    p = timeline(
+        at("09:59:00.0"),
+        at("10:00:40.0"),
+        [at("09:00:00.0"), at("10:00:00.0")],
+        gaps=[(at("09:59:59.5"), at("10:00:00.0"))],
+        ofi=lambda g: 1.0,
+    )
+    f = book_features(p, TICK)
+    row = row_at(f, "10:00:03.0")
+    assert row["ofi_1s"] == pytest.approx(10 * 1.0 / 10)  # 10 photos of 1, size 10
+    assert np.isnan(row["ofi_5s"]) and np.isnan(row["ofi_30s"])  # the reconnect is inside
+    assert row_at(f, "10:00:30.0")["ofi_30s"] == pytest.approx(300 * 1.0 / 10)  # since = 30.0
+    assert np.isnan(row_at(f, "10:00:29.9")["ofi_30s"])
+
+
+def test_an_earlier_gap_does_not_break_later_ofi():
+    # Empty slots add 0. As NaN they would make every later running total NaN.
+    p = timeline(
+        at("10:00:00.0"),
+        at("10:00:10.0"),
+        [at("10:00:00.0"), at("10:00:03.0")],
+        gaps=[(at("10:00:02.0"), at("10:00:03.0"))],
+        ofi=lambda g: 2.0,
+    )
+    row = row_at(book_features(p, TICK), "10:00:09.0")
+    assert row["ofi_5s"] == pytest.approx(50 * 2.0 / 10)
+
+
+def test_photos_without_ofi_say_what_to_run():
+    with pytest.raises(ValueError, match="lobmm sample"):
+        book_features(one_photo().drop(columns="ofi"), TICK)
+
+
 def test_ret_at_g_plus_h_equals_the_target_at_g():
     # The past move ending at g + h is the target starting at g: same number, NaN together.
     p = timeline(
@@ -256,6 +313,7 @@ def random_photos(rng, start, end):
     p.loc[missing, ["bid_px_4", "bid_sz_4"]] = np.nan
     p["bid_depth_25"] = rng.uniform(1000, 9000, len(g))
     p["ask_depth_25"] = rng.uniform(1000, 9000, len(g))
+    p["ofi"] = rng.normal(0, 300, len(g))
     return p
 
 

@@ -230,7 +230,7 @@ def _cmd_sample(args: argparse.Namespace) -> int:
     interval_ms = cfg["sampling"]["interval_ms"]
     print(
         f"{'day':10}  {'symbol':8} {'photos':>9} {'before 1st':>10} {'in gaps':>8} "
-        f"{'resets':>6} {'messages':>10} {'secs':>5}",
+        f"{'resets':>6} {'no OFI':>6} {'messages':>10} {'secs':>5}",
         flush=True,
     )
     for symbol in symbols:
@@ -247,10 +247,11 @@ def _cmd_sample(args: argparse.Namespace) -> int:
             )
             print(
                 f"{day:10}  {symbol:8} {st.photos:>9,} {st.before_first:>10,} {st.in_gaps:>8,} "
-                f"{rep.resets:>6} {rep.messages:>10,} {rep.seconds:>5.0f}",
+                f"{rep.resets:>6} {st.no_ofi:>6} {rep.messages:>10,} {rep.seconds:>5.0f}",
                 flush=True,
             )
     print(f"\nsaved to {interim_dir / 'samples'} (one Parquet file per contract and day)")
+    print("no OFI = messages with no fair 'before' for OFI; expected to equal resets")
     return 0
 
 

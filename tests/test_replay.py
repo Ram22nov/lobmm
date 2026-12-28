@@ -229,6 +229,20 @@ def test_snapshot_sharing_a_timestamp_with_normal_rows_still_splits_the_message(
     assert res.book.bids == {7364: 1.0}
 
 
+def test_hooks_are_told_whether_the_message_was_snapshot_rows():
+    # a snapshot block spread over two timestamps, a normal message, then a reconnect
+    rows = [
+        (100, True, BID, 10, 1.0),
+        (100, True, ASK, 11, 1.0),
+        (200, True, BID, 9, 1.0),
+        (300, False, BID, 10, 2.0),
+        (400, True, BID, 5, 1.0),
+    ]
+    seen = []
+    replay_rows(rows, on_message_end=lambda res, t, *_: seen.append((t, res.message_is_snapshot)))
+    assert seen == [(100, True), (200, True), (300, False), (400, True)]
+
+
 def test_empty_input():
     res = replay_rows([])
     assert (res.rows, res.messages, res.resets, res.crossed_messages) == (0, 0, 0, 0)
