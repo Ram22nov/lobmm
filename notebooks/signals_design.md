@@ -43,7 +43,23 @@ data/interim/features/<SYMBOL>/<day>.parquet (notebooks/features_design.md, Q10)
 - Per test day: IC of the prediction, R2 in ticks, hit rate on non-zero moves.
 - The chosen model's out-of-sample predictions become strategy S3's signal (Phase F).
 
+## Q7. Decay curve and ticks table (agreed 2026-12-30, before the run)
+- Targets at 1, 2, 5, 10, 30, 60 s are made from the photos with Phase C's make_targets; the
+  saved table only holds 1, 5 and 30 s. Same rows as D1: usable and y_h not NaN.
+- Decay curve: the mean IC across the 12 days at each horizon, for the features that pass the
+  Q4 rule at 1 s. micro_ticks is left out (it is imb_1).
+- Half-life: the first horizon where the mean IC is below half its 1 s value; "> 60 s" if it
+  never is. Read it with care: a falling IC can mean the information is used up, or only that
+  later moves the feature cannot know pile on top of it (dilution).
+- Ticks table, to tell those two apart: imb_1 cut into 10 equal bins over [-1, 1] (a value on
+  an edge goes to the bin above; +1 joins the top bin). Per day, the mean y_h in each bin, NaN
+  for an empty bin; then the mean over days, one vote per day. If a bin's mean move stops
+  growing after some horizon, the information is used up by then. This is an empirical version
+  of Stoikov's micro-price adjustment, in ticks.
+- Results saved per day under data/interim/research/ (decay_ic_by_day.csv,
+  imb_1_moves_by_day.csv).
+
 ## Pieces
 1. D1 IC table: src/lobmm/research/ic.py, notebooks/03_signals.ipynb part 1
-2. D2 Decay curve
+2. D2 Decay curve and ticks table: src/lobmm/research/decay.py, notebooks/03b_decay.ipynb
 3. D3 Ridge vs LightGBM, walk-forward
