@@ -125,7 +125,33 @@
     growing with h): a trend, cancelled by comparing the top and bottom bins
 - ic.py and decay.py: 30 tests; 25 planted bugs (7 + 18), all caught
 
+## 2026-12-30: signals, part 2 (Phase D: walk-forward and the frozen S3 signal)
+- Rules in notebooks/signals_design.md Q8, set before any model was fitted: target y_5s;
+  18 features (l1_size_5min out: its level moves with the price); 9 expanding-window folds
+  (train on days 1..k, test on day k + 1); the last training day picks ridge's penalty and
+  LightGBM's number of trees, then both refit on all training days; clip bounds, means and
+  stds only from the fitting rows; baseline = the best single feature on the training days,
+  put in ticks by a one-feature fit
+- src/lobmm/research/walkforward.py, notebooks/03c_walkforward.ipynb (about 4 minutes); 18
+  tests, 34 planted bugs, all caught
+- Out of sample, mean of the 9 test days (SOL / XRP):
+  - IC: ridge +0.233 / +0.252, LightGBM +0.235 / +0.255, imb_1 alone +0.236 / +0.256
+    (t 8-11); all three positive on every test day (+0.12 to +0.38)
+  - R2 against no move: ridge 0.030 / 0.034, LightGBM 0.034 / 0.040, imb_1 alone 0.016 /
+    0.020 (t 4-6 vs about 2): the other features size the move better without changing the
+    order of the predictions
+  - hit rate on photos where the mid moved within 5 s: 63.5-64.7% for all three
+- Decision (Q8, on SOL): LightGBM beats ridge on 7 of 9 test days but imb_1 alone on only 2
+  (XRP: 8 and 3), so S3 uses imb_1 alone, put in ticks by a one-feature fit
+- The models lean on imb_1: with micro_ticks (the same signal) it carries 89% of LightGBM's
+  gain on SOL (81% XRP), and early stopping keeps only 14-80 trees. Once the book is known,
+  past moves and 30 s trade flow lean slightly the other way (small negative ridge weights)
+- Frozen on all 12 research days: reports/s3_signal.json (settings, ridge and baseline
+  numbers, SHA-256 of the LightGBM file); walk-forward predictions for days 4-12 kept for
+  Phase F
+- LightGBM 4.7 renamed eval_set to eval_X and eval_y; the wrapper uses the new names
+
 ## Next
-- Phase D, part 2: ridge vs LightGBM walk-forward (train on days 1..k, test on day k + 1,
-  9 test days), freeze the S3 signal; then lobmm replaces the cross-momentum project on the
-  resume
+- Phase E: the backtester (queue position, fills, 50 ms latency, fees); then Phase F,
+  strategies S1, S2 and S3 (S3 leans its quotes on the frozen imb_1 signal)
+- Resume: lobmm replaces the cross-momentum project
