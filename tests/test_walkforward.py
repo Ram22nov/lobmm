@@ -2,6 +2,7 @@
 
 import json
 import math
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -328,7 +329,9 @@ def test_lightgbm_wrapper(tmp_path):
     y, y_val = 3 * X[:, 0] + rng.normal(size=4000), 3 * X_val[:, 0] + rng.normal(size=4000)
     params = {**LGBM_PARAMS, "n_estimators": 300, "learning_rate": 0.3, "min_child_samples": 20}
     booster = LightGBM(params, 20)
-    n = booster.tune(X, y, X_val, y_val)
+    with warnings.catch_warnings():  # the renamed argument must not come back
+        warnings.filterwarnings("error", message=".*eval_set.*deprecated")
+        n = booster.tune(X, y, X_val, y_val)
     assert 1 <= n < 300  # early stopping stopped it
     model = booster.fit(X, y, n)
     assert model.n_estimators == n

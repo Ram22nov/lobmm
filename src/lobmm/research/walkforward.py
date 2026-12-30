@@ -23,6 +23,7 @@ Rules (notebooks/signals_design.md, Q6 and Q8), set before any model was fitted:
 
 from __future__ import annotations
 
+import inspect
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -142,12 +143,11 @@ class LightGBM:
         import lightgbm as lgb
 
         model = lgb.LGBMRegressor(**self.params)
-        model.fit(
-            X,
-            y,
-            eval_set=[(X_val, y_val)],
-            callbacks=[lgb.early_stopping(self.early_stop, verbose=False)],
-        )
+        stop = [lgb.early_stopping(self.early_stop, verbose=False)]
+        if "eval_X" in inspect.signature(model.fit).parameters:  # LightGBM 4.7 renamed eval_set
+            model.fit(X, y, eval_X=X_val, eval_y=y_val, callbacks=stop)
+        else:
+            model.fit(X, y, eval_set=[(X_val, y_val)], callbacks=stop)
         best = int(model.best_iteration_ or 0)
         return best if best > 0 else int(self.params["n_estimators"])
 
