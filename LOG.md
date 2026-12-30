@@ -94,6 +94,38 @@
   - XRP's best queues are very lopsided (imb_1 piles up near -1 and +1); most 1 s windows
     have trades from one side only (tflow_1s at -1 or +1)
 
+## 2026-12-28 to 12-30: signals, part 1 (Phase D: IC table and decay curve)
+- Rules in notebooks/signals_design.md, set before any result: IC = Spearman rank
+  correlation between a feature at g and y_h, on usable rows with a target; one IC per
+  contract and day, since neighbouring rows overlap; t = mean / (std / sqrt(12)); a feature
+  predicts when |t| >= 3 and its IC has the mean's sign on at least 10 of the 12 days
+- IC table (src/lobmm/research/ic.py, notebooks/03_signals.ipynb), research days only:
+  - 13 of 19 features pass at 1 s on both contracts; spread, mid changes, best-level size
+    and tvol do not (IC about 0)
+  - imb_1 leads: IC +0.312 (SOL, t = 32) / +0.319 (XRP) at 1 s, +0.222 / +0.244 at 5 s,
+    +0.098 / +0.107 at 30 s; then imb_5, ofi_1s, ofi_5s, ret_1s, tflow_1s (+0.08 to +0.23
+    at 1 s)
+  - micro_ticks has imb_1's IC (the spread is almost always 1 tick); 2025 and 2026 agree in
+    sign, 2026 weaker at 1 s
+- Decay curve and ticks table (src/lobmm/research/decay.py, notebooks/03b_decay.ipynb):
+  targets at 1, 2, 5, 10, 30, 60 s from the photos; imb_1 cut into 10 bins, one vote per day
+  - the IC halves by 10 s for flow over the last seconds (ofi_1s, ret_1s, tflow_1s), by
+    30 s for the book's shape (imb_1, imb_5, imb_25) and longer flow windows
+  - imb_1's move arrives fast and stays: the extreme bins average 0.72 (SOL) / 0.82 (XRP)
+    ticks after 1 s, 1.12 / 1.40 after 10 s, 1.18 / 1.48 after 60 s; more than half within
+    1 s, 95% by 10 s, no reversal by 60 s. After 10 s the IC falls only by dilution
+    (IC(60) / IC(10) about 0.4; sqrt(10/60) = 0.41)
+  - the extreme bins (|imb_1| > 0.8) hold 15% (SOL) / 23% (XRP) of photos; there the next
+    1 s move beats the half tick a quote earns: a SOL ask filled at imb_1 > 0.8 loses about
+    0.6 ticks by 10 s
+  - the move bends at the ends (at 1 s, middle bins about 0.10 ticks apart, the last one
+    0.30), and the weighted mid under-reacts (+0.45 ticks at imb_1 = 0.9 vs +0.72 within
+    1 s)
+  - the average research day drifted down (every bin about -0.10 ticks at 60 s on XRP,
+    growing with h): a trend, cancelled by comparing the top and bottom bins
+- ic.py and decay.py: 30 tests; 25 planted bugs (7 + 18), all caught
+
 ## Next
-- Phase D: signal research on the 12 research days (IC table, decay curve, ridge vs
-  LightGBM walk-forward); then lobmm replaces the cross-momentum project on the resume
+- Phase D, part 2: ridge vs LightGBM walk-forward (train on days 1..k, test on day k + 1,
+  9 test days), freeze the S3 signal; then lobmm replaces the cross-momentum project on the
+  resume
